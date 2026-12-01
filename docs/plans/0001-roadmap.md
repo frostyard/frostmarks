@@ -53,8 +53,27 @@ repository as a product, or retires the work. Its exit criteria are the pilot's
   bookmarks through the existing RPCs; a second import of the file adds nothing
   ([specs/cli.md](../specs/cli.md#the-import)). It gives the pilot real data
   from the first day.
-- **Next:** Brian tags `v0.1.0` and installs the `.deb` on lodge's host; then
-  the pilot runs its acceptance from lodge's runbook.
+- **Shipped (2026-11-29, UTC):** v0.2.1's `frostyard-frostmarks_0.2.1_amd64.deb`
+  is a [GitHub release](https://github.com/frostyard/frostmarks/releases/tag/v0.2.1)
+  asset, attested by the release workflow at the tag (SLSA provenance, run
+  46213227569). The package holds `frostmarksd`, `marksctl`, lodge's
+  `app.json`, the hearth `manifest.json` and `tools.json`, the web UI, the
+  socket and service units and the sysusers entry under `/usr`, with no
+  maintainer script ([specs/lodge-app.md](../specs/lodge-app.md)). With lodge
+  v0.7.0, the package's files laid out under a temporary Lodge root and its
+  processes started by hand registered the app: `lodgectl apps` listed
+  `marks` at version 0.2.1, state `up`, and the app socket answered `/health`
+  with version 0.2.1 and protocol 1. Its `manifest.json` stays at 0.1.0
+  because the manifest carries the API's version, not the release's
+  ([Hearth's manifest spec](https://github.com/frostyard/hearth/blob/5087cea5d60ce149cd41cecef99b8bba84b4cb0a/docs/specs/manifest.md#rules),
+  [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md)). That run
+  shows registration and socket health only: it verifies no package install,
+  the `systemd-sysusers`, unit and reload install sequence, or socket
+  activation.
+- **Next:** install the released package on lodge's host and run the pilot's
+  acceptance from
+  [lodge's runbook](https://github.com/frostyard/lodge/blob/140f6968dc53cb0b2fdbc64a130780d5cbf2b941/docs/runbook-pilot.md).
+  Until then the exit criteria below stay open.
 - **Done when (the pilot, which is also the repository's exit criteria):**
   - Brian tells Chani to get bookmark access, lodge's consent page shows the
     requested scopes, Brian narrows and approves, and Chani's bookmark tools

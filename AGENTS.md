@@ -123,6 +123,12 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   a temp dir, and never sleeps, uses the network or the wall clock.
 - `make vulncheck` needs the network, so it is in no gate; CI runs it as its
   own job. Fix a lint finding rather than loosening `.golangci.yml`.
+- **Roadmap evidence names what was verified.** A local registration run under
+  a temporary Lodge root with hand-started processes shows app registration
+  and socket health only: it is not evidence of a `.deb` install,
+  `systemd-sysusers`, a unit step, `lodgectl reload` or socket activation. A
+  roadmap line that claims one of those names the retained command and its
+  output, or states that it is not verified.
 - **A gate recipe fails closed.** Only an absent manifest path at an existing
   base skips the comparison: check the base commit first
   (`git rev-parse --verify`), then look the path up (`git ls-tree`: only a
