@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "docs",
+  "correction": "A roadmap line about a shipped app package names what was actually verified: hand-started processes under a temporary Lodge root show registration and socket health only, not a dpkg install, systemd-sysusers, unit enabling, lodgectl reload or socket activation.",
+  "evidence": "cross-review of frostmarks head 19dfa809d5204af8f8b9618a9bd43eeb4f511ff1, finding on the M6/Phase 2 shipped evidence",
+  "promoted_to": "AGENTS.md"
+}
