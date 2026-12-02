@@ -29,7 +29,7 @@ options page ──▶ web-auth flow ──▶ lodge /oauth/authorize ─▶ con
 
 | Part | Does |
 | --- | --- |
-| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts and a fixed `browser_specific_settings.gecko.id`. The key and the ID are in the source tree. Neither is a secret. |
+| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts, a fixed `browser_specific_settings.gecko.id`, and `data_collection_permissions` with `required: ["none"]`. The key and the ID are in the source tree. Neither is a secret. |
 | background | Holds the setup state, the tokens and the MCP session. It is the only part that talks to lodge. A refresh runs only here, 1 at a time. |
 | options page | lodge's address, Connect, the state of the setup, Open approval page, Check again, Sign out. |
 | popup | The tab's title (editable) and URL, the folder picker, Save, and the result. |
@@ -37,13 +37,19 @@ options page ──▶ web-auth flow ──▶ lodge /oauth/authorize ─▶ con
 ### lodge's address
 
 - An `https` origin, with any port and no path. `http` only on
-  `127.0.0.1` or `localhost`, for lodge's development build.
+  `127.0.0.1` or `localhost`, for lodge's development build. The exact
+  origin, port included, is what the extension stores and sends requests
+  to.
+- Match patterns have no port, so the host permission asked for is the
+  scheme and host (`https://lodge.example.com/*`). It covers every port of
+  that host. The options page says so when it asks.
 - Before every request to lodge, the background checks
   `permissions.contains` for that origin. Without the permission, the
   options page and the popup say "Needs permission for lodge", and Connect
   asks for it again. The tokens are kept.
 - A new address first signs out of the old one, as Sign out does. The
-  extension then removes its permission on the old origin.
+  extension then removes its permission on the old host, unless the new
+  address has the same scheme and host.
 
 ### Setup (once per browser)
 
@@ -70,24 +76,29 @@ tab or a restarted worker resumes at the first step not done.
 4. **Access:** the background opens an MCP session on `/gateway/mcp` and
    calls `request_access` for app `marks`, with the items `marks:read` and
    `marks:write`, each on the folder `/`. It keeps the returned consent
-   link and opens it in a tab. The admin approves or declines.
+   link and its `expires` time, and opens the link in a tab. The admin
+   approves or declines.
 5. **Done when the tools are there.** The gateway lists only the tools whose
    permission the principal's grant holds. So `tools/list` shows what was
    approved: `marks_list_folders` for read, and `marks_create_bookmark` for
-   write. The options page lists the tools again when it opens, when it gets
-   `notifications/tools/list_changed`, and on Check again. It does not poll.
+   write. The options page lists the tools again when it opens and on Check
+   again. It does not poll, and it keeps no event stream open.
    - Both tools listed: "Ready".
-   - Neither listed: "Waiting for approval", with Open approval page,
-     which opens the kept link and makes no new request.
-   - Read only: "Can list folders but not save".
+   - Neither listed, before `expires`: "Waiting for approval", with Open
+     approval page, which opens the kept link and makes no new request.
+   - Neither listed, after `expires`, or declined: "Not approved", with
+     Ask again.
+   - Read only: "Can list folders but not save". Write only: "Can save but
+     not list folders". Both say which approval is missing, with Ask again.
    - Ask again makes a new access request. It is the only way to make
      another one.
 
 ### Saving
 
 1. The popup reads the active tab's URL and title. Save is off for a URL
-   that is not `http` or `https`, and when `marks_create_bookmark` is not
-   in the tool list.
+   that is not `http` or `https`, and unless both `marks_list_folders` and
+   `marks_create_bookmark` are in the tool list. The popup then says which
+   approval is missing and links to the options page.
 2. It asks the background for the folders (`marks_list_folders`, `/`,
    recursive). The picker starts on the folder used last, kept in the local
    storage area. If that folder is not in the list, the picker starts on
@@ -134,14 +145,21 @@ tab or a restarted worker resumes at the first step not done.
 - The extension's version is the release's `X.Y.Z`.
 - A `vX.Y.Z` release signs the Firefox build as an unlisted add-on with
   Mozilla's API (`web-ext sign --channel unlisted`). The key and secret
-  are CI secrets. It zips the Chromium build. If signing fails or times
-  out, the release fails before it builds the `.deb`, and it publishes
-  nothing.
+  are CI secrets. It zips the Chromium build. The job then installs the
+  signed `.xpi` in headless Firefox as a normal add-on, with signatures
+  required, and goes on only if Firefox enables it. If signing or that
+  check fails or times out, the release fails before it builds the `.deb`,
+  and it publishes nothing.
+- A pull request lints the unsigned build (`web-ext lint --self-hosted`).
+  A manual workflow uploads it to Mozilla for validation only, before a
+  release is tagged.
 - The same workflow run passes the signed `.xpi` and the `.zip` to
   `make deb`. That puts them, with `extension/files.json` (each file's
-  name, size and SHA-256), under the web build's `extension/`. The `.deb`
-  check fails on a missing file, a hash that differs, or a `.xpi` with no
-  Mozilla signature. The release attaches the same 2 files.
+  name, size, SHA-256 and `signed`), under the web build's `extension/`.
+  The `.deb` check fails on a missing file, a hash that differs, or
+  `signed: false`. The release attaches the same 2 files. A development
+  tree with the unsigned build, marked `signed: false`, exists only for
+  browser checks.
 - lodge serves the files at `/app/marks/extension/…` as
   `application/octet-stream`. lodge answers any missing path under
   `/app/marks/` with the web UI's `index.html`. So the web UI shows the
