@@ -75,6 +75,11 @@
 - The extension holds a refresh token in the browser's extension storage.
   A token that leaks reaches only the principal's grant, and lodge's
   grants page can revoke its client.
+- `marks:write` on `/` lets the client call every tool that needs
+  `marks:write`: edit, move and delete bookmarks, and create, rename and
+  delete folders. A grant cannot be narrowed to 1 tool. The extension
+  calls only `marks_create_bookmark`. A leaked token can do the rest until
+  the client is revoked.
 
 ## Alternatives considered
 
@@ -88,6 +93,8 @@
   approve or decline the items that a request names. The extension cannot
   name folders before it may read them, so this would need a third
   approval. The grants page can narrow a grant later.
+- **Write to 1 inbox folder only.** A leaked token would reach only that
+  folder, but the popup could not pick a folder, which is its purpose.
 
 ## References
 
