@@ -41,6 +41,24 @@ export interface ListViewProps {
   query: string;
 }
 
+/** useLoadRunner applies only the newest request's result, success or error. */
+function useLoadRunner<T>(setState: (state: LoadState<T>) => void) {
+  const generation = useRef(0);
+  return useCallback(
+    async (request: () => Promise<T>) => {
+      generation.current += 1;
+      const own = generation.current;
+      try {
+        const value = await request();
+        if (own === generation.current) setState({ status: "ready", value });
+      } catch (err) {
+        if (own === generation.current) setState({ status: "error", text: errorText(err) });
+      }
+    },
+    [setState],
+  );
+}
+
 /** ListView is the bookmarks of 1 folder, or the search of a query in it. */
 export function ListView({ lodge, api, folder, query }: ListViewProps) {
   const narrow = useNarrow();
@@ -67,31 +85,16 @@ export function ListView({ lodge, api, folder, query }: ListViewProps) {
   }, [lodge, route, title]);
 
   // The folders, and then again after each change.
-  const folderGeneration = useRef(0);
-  const loadFolders = useCallback(async () => {
-    folderGeneration.current += 1;
-    const own = folderGeneration.current;
-    try {
-      const list = await api.listFolders();
-      if (own === folderGeneration.current) setFolderState({ status: "ready", value: list });
-    } catch (err) {
-      if (own === folderGeneration.current) setFolderState({ status: "error", text: errorText(err) });
-    }
-  }, [api]);
+  const runFolderLoad = useLoadRunner(setFolderState);
+  const loadFolders = useCallback(() => runFolderLoad(() => api.listFolders()), [api, runFolderLoad]);
 
   // The bookmarks of the folder, or the matches of the query. A load that a
   // newer 1 supersedes writes nothing: its rows, and its error, are stale.
-  const bookmarkGeneration = useRef(0);
-  const loadBookmarks = useCallback(async () => {
-    bookmarkGeneration.current += 1;
-    const own = bookmarkGeneration.current;
-    try {
-      const list = query === "" ? await api.listBookmarks(folder, false) : await api.searchBookmarks(query, folder);
-      if (own === bookmarkGeneration.current) setBookmarkState({ status: "ready", value: list });
-    } catch (err) {
-      if (own === bookmarkGeneration.current) setBookmarkState({ status: "error", text: errorText(err) });
-    }
-  }, [api, folder, query]);
+  const runBookmarkLoad = useLoadRunner(setBookmarkState);
+  const loadBookmarks = useCallback(
+    () => runBookmarkLoad(() => (query === "" ? api.listBookmarks(folder, false) : api.searchBookmarks(query, folder))),
+    [api, folder, query, runBookmarkLoad],
+  );
 
   useEffect(() => {
     void loadFolders();
