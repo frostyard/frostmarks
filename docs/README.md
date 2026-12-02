@@ -22,6 +22,7 @@ Docs are split by the question they answer:
 - [0007 — Run on lodge from a hand-installed .deb](adr/0007-run-on-lodge-from-a-hand-installed-deb.md)
 - [0008 — Build the web UI with React and lodge-ui](adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)
 - [0009 — Serve the Connect route with hearth's connectserver](adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
+- [0010 — Save from a browser extension that signs in through lodge](adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md)
 
 ### Org-wide decisions
 
@@ -30,6 +31,7 @@ Docs are split by the question they answer:
 ### Design
 
 - [frostmarks](design/overview.md)
+- [The browser extension](design/browser-extension.md)
 - [Agent-ready repository](design/agent-ready-repository.md)
 
 ### Specs
