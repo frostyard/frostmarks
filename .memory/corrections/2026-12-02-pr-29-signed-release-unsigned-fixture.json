@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "A browser check uses a secret-free unsigned tree marked signed false, while the release package accepts only the signing output that Firefox accepted with signatures required; signature file names alone prove nothing, and the Firefox manifest declares data collection.",
+  "evidence": "cross-review of frostmarks PR 29 head eed68ab4a5d227bbbff6bbde61317a5d09e6d53d, round 1, finding 4",
+  "promoted_to": "docs/plans/0002-browser-extension.md"
+}

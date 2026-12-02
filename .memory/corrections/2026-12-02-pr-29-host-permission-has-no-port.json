@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "Browser host permission match patterns carry no port: store and call the exact origin with its port, ask for the scheme and host, say that this covers every port, and test a nondefault port and an address change on the same host.",
+  "evidence": "cross-review of frostmarks PR 29 head eed68ab4a5d227bbbff6bbde61317a5d09e6d53d, round 1, finding 2",
+  "promoted_to": "docs/design/browser-extension.md"
+}
