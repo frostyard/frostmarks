@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "A Firefox extension that sends page URLs or titles to any server, a self-hosted one included, declares the matching data_collection_permissions categories, and the release validates on AMO for the exact commit that is tagged.",
+  "evidence": "cross-review of frostmarks PR 29 head 6798af85f115fc326c5974a796c456c389938d7c, round 2, finding 3",
+  "promoted_to": "docs/plans/0002-browser-extension.md"
+}

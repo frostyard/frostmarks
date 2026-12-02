@@ -29,7 +29,7 @@ options page ──▶ web-auth flow ──▶ lodge /oauth/authorize ─▶ con
 
 | Part | Does |
 | --- | --- |
-| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts, a fixed `browser_specific_settings.gecko.id`, and `data_collection_permissions` with `required: ["none"]`. The key and the ID are in the source tree. Neither is a secret. |
+| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts, a fixed `browser_specific_settings.gecko.id`, `strict_min_version` 140, and `data_collection_permissions` with `required: ["browsingActivity", "websiteContent"]`: Save sends the tab's URL and title out of the browser, to lodge. Firefox shows both at install. The key and the ID are in the source tree. Neither is a secret. |
 | background | Holds the setup state, the tokens and the MCP session. It is the only part that talks to lodge. A refresh runs only here, 1 at a time. |
 | options page | lodge's address, Connect, the state of the setup, Open approval page, Check again, Sign out. |
 | popup | The tab's title (editable) and URL, the folder picker, Save, and the result. |
@@ -84,10 +84,14 @@ tab or a restarted worker resumes at the first step not done.
    write. The options page lists the tools again when it opens and on Check
    again. It does not poll, and it keeps no event stream open.
    - Both tools listed: "Ready".
-   - Neither listed, before `expires`: "Waiting for approval", with Open
-     approval page, which opens the kept link and makes no new request.
-   - Neither listed, after `expires`, or declined: "Not approved", with
-     Ask again.
+   - Neither listed, before `expires`: "Waiting for approval". lodge does
+     not tell a client that an admin declined, so this state also covers a
+     declined request. It offers Open approval page, which opens the kept
+     link in a tab and makes no new request, and Ask again, for a user who
+     knows the request was declined.
+   - Neither listed, after `expires`: "Request expired", with Ask again.
+   - The extension only opens the consent link in a tab. It never fetches
+     or reads the consent page.
    - Read only: "Can list folders but not save". Write only: "Can save but
      not list folders". Both say which approval is missing, with Ask again.
    - Ask again makes a new access request. It is the only way to make
@@ -114,6 +118,9 @@ tab or a restarted worker resumes at the first step not done.
 - The setup state, the tokens, the client ID and lodge's address are in
   the extension's local storage area, never in its synced area.
 - Before a call, an access token that ends within 1 minute is refreshed.
+  An end-to-end build (`E2E=1`, never released) sees each access token as
+  ending 60 seconds after it was issued, with a refresh threshold of 10
+  seconds, so a check can save once before the threshold and once after.
   The refresh is serialized in the background: lodge revokes a whole token
   family when a refresh token is used twice. The new access and refresh
   tokens are saved together in 1 storage write.
