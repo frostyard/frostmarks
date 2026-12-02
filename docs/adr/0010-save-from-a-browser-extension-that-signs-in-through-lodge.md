@@ -100,6 +100,7 @@
 
 - Shapes: [design/browser-extension.md](../design/browser-extension.md),
   [design/overview.md](../design/overview.md)
+- Built in: [plan 0002](../plans/0002-browser-extension.md)
 - Builds on:
   [ADR-0007](0007-run-on-lodge-from-a-hand-installed-deb.md),
   [ADR-0008](0008-build-the-web-ui-with-react-and-lodge-ui.md),

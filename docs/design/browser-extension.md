@@ -171,5 +171,4 @@ tab or a restarted worker resumes at the first step not done.
 - Contracts: [specs/api.md](../specs/api.md),
   [specs/lodge-app.md](../specs/lodge-app.md)
 - Fits in: [overview.md](overview.md)
-- Built in: [roadmap](../plans/0001-roadmap.md#later--ideas) (its plan
-  follows this design)
+- Built in: [plan 0002](../plans/0002-browser-extension.md)

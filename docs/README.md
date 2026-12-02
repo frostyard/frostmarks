@@ -43,6 +43,7 @@ Docs are split by the question they answer:
 ### Plans
 
 - [0001 — Roadmap](plans/0001-roadmap.md)
+- [0002 — The browser extension](plans/0002-browser-extension.md)
 
 ## Conventions
 

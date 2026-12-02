@@ -95,7 +95,7 @@ repository as a product, or retires the work. Its exit criteria are the pilot's
 - A browser extension, as an alternative to the bookmarklet: designed in
   [browser-extension.md](../design/browser-extension.md) and
   [ADR-0010](../adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md);
-  its plan follows.
+  built in [plan 0002](0002-browser-extension.md).
 - An arm64 `.deb`, a sysext and a Flatpak.
 
 ## Open questions
