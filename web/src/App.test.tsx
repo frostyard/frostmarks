@@ -6,7 +6,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
-import type { Bookmark, BookmarkInput } from "./api";
+import type { Bookmark, BookmarkInput, Folder } from "./api";
 import { type FakeAPI, type FakeSeed, fakeAPI } from "./testing/fakeApi";
 import { type FakeLodge, fakeLodge } from "./testing/fakeLodge";
 
@@ -374,5 +374,107 @@ describe("App", () => {
     } finally {
       undo();
     }
+  });
+  it("keeps the newer folder's rows when an old load rejects late", async () => {
+    const user = userEvent.setup();
+    const api = fakeAPI({
+      folders: ["/work", "/reading"],
+      bookmarks: [
+        { url: "https://example.com/b", title: "Work doc", folder: "/work" },
+        { url: "https://example.com/c", title: "Reading doc", folder: "/reading" },
+      ],
+    });
+    const real = api.listBookmarks.bind(api);
+    const gates = new Map<string, Deferred<Bookmark[]>>();
+    api.listBookmarks = async (folder) => {
+      const gate = deferred<Bookmark[]>();
+      gates.set(folder, gate);
+      return gate.promise;
+    };
+    renderApp("/?folder=%2Fwork", api);
+
+    await user.click(await screen.findByRole("button", { name: "/reading" }));
+    await act(async () => {
+      gates.get("/reading")?.resolve(await real("/reading", false));
+    });
+    expect(await screen.findByRole("link", { name: "Reading doc" })).toBeTruthy();
+
+    // The older /work load fails late: its error is stale too.
+    await act(async () => {
+      gates.get("/work")?.reject(new Error("stale bookmark failure"));
+    });
+    expect(screen.getByRole("link", { name: "Reading doc" })).toBeTruthy();
+    expect(screen.queryByText("stale bookmark failure")).toBeNull();
+  });
+
+  it("shows the newest bookmark failure even when an older load succeeds late", async () => {
+    const user = userEvent.setup();
+    const api = fakeAPI({
+      folders: ["/work", "/reading"],
+      bookmarks: [
+        { url: "https://example.com/b", title: "Work doc", folder: "/work" },
+        { url: "https://example.com/c", title: "Reading doc", folder: "/reading" },
+      ],
+    });
+    const real = api.listBookmarks.bind(api);
+    const gates = new Map<string, Deferred<Bookmark[]>>();
+    api.listBookmarks = async (folder) => {
+      const gate = deferred<Bookmark[]>();
+      gates.set(folder, gate);
+      return gate.promise;
+    };
+    renderApp("/?folder=%2Fwork", api);
+
+    await user.click(await screen.findByRole("button", { name: "/reading" }));
+    await act(async () => {
+      gates.get("/reading")?.reject(new Error("newest bookmark failure"));
+    });
+    expect(await screen.findByText("newest bookmark failure")).toBeTruthy();
+
+    await act(async () => {
+      gates.get("/work")?.resolve(await real("/work", false));
+    });
+    expect(screen.queryByRole("link", { name: "Work doc" })).toBeNull();
+    expect(screen.getByText("newest bookmark failure")).toBeTruthy();
+  });
+
+  it("keeps the newer folder list when an old folder load rejects late", async () => {
+    const user = userEvent.setup();
+    const api = fakeAPI(SEED);
+    const gates: Deferred<Folder[]>[] = [];
+    api.listFolders = async () => {
+      const gate = deferred<Folder[]>();
+      gates.push(gate);
+      return gate.promise;
+    };
+    renderApp("/", api);
+    await screen.findByRole("link", { name: "An article" });
+
+    // A save reloads the folders; the first load is still pending.
+    await user.click(screen.getByRole("button", { name: "Add bookmark" }));
+    const sheet = await screen.findByRole("dialog", { name: "Add bookmark" });
+    await user.type(within(sheet).getByLabelText("URL"), "https://example.com/new");
+    await user.type(within(sheet).getByLabelText("Title"), "New one");
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(gates.length).toBe(2));
+
+    await act(async () => {
+      gates[1]?.resolve([{ path: "/work" } as Folder]);
+    });
+    expect(await screen.findByRole("button", { name: "/work" })).toBeTruthy();
+    await act(async () => {
+      gates[0]?.reject(new Error("stale folder failure"));
+    });
+    expect(screen.getByRole("button", { name: "/work" })).toBeTruthy();
+    expect(screen.queryByText("stale folder failure")).toBeNull();
+  });
+
+  it("keeps the folder and bookmark streams independent when the folders fail", async () => {
+    const api = fakeAPI(SEED);
+    api.failNext("listFolders", Code.Unavailable, "the folder list is closed");
+    renderApp("/", api);
+
+    expect(await screen.findByText("the folder list is closed")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "An article" })).toBeTruthy();
   });
 });
