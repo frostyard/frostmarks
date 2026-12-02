@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "A gateway check that calls an app's tool first asks for that app's access with request_access and gets it approved through the real consent page in the browser; signing in alone grants no tool.",
+  "evidence": "cross-review of frostmarks PR 29 head eed68ab4a5d227bbbff6bbde61317a5d09e6d53d, round 1, finding 1",
+  "promoted_to": "docs/plans/0002-browser-extension.md"
+}

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "lodge does not tell a client that its access request was declined: before expiry the extension shows waiting with an explicit Ask again, and never fetches or reads the admin consent page.",
+  "evidence": "cross-review of frostmarks PR 29 head 6798af85f115fc326c5974a796c456c389938d7c, round 2, finding 2",
+  "promoted_to": "docs/design/browser-extension.md"
+}

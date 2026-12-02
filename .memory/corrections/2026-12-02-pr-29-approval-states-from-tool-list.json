@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "An extension that reads its approval from the gateway's tool list covers read only, write only, waiting, expired and declined, and enables a picker-based save only when both the list and the save tool are present; it relies on reopen or Check again unless it keeps a live MCP stream.",
+  "evidence": "cross-review of frostmarks PR 29 head eed68ab4a5d227bbbff6bbde61317a5d09e6d53d, round 1, finding 3",
+  "promoted_to": "docs/design/browser-extension.md"
+}

@@ -124,7 +124,9 @@ search with `?q=`) and `/save` (the save page,
 [lodge-app.md](../specs/lodge-app.md#the-save-page)). It moves only through
 lodge-client's history, so the shell keeps the address bar and Back. The
 bookmarklet opens the shell's canonical URL `/marks/save`, which loads the save
-page in the app's frame.
+page in the app's frame. A browser extension saves from a toolbar popup
+with no window, through lodge's MCP gateway
+([browser-extension.md](browser-extension.md)).
 
 ### The tests
 

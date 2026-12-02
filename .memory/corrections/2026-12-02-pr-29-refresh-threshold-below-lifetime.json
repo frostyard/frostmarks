@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-02",
+  "scope": "docs",
+  "correction": "An end-to-end shortened token lifetime stays above its refresh threshold, and the check asserts zero refreshes before the threshold and exactly one before the next call after it.",
+  "evidence": "cross-review of frostmarks PR 29 head 6798af85f115fc326c5974a796c456c389938d7c, round 2, finding 1",
+  "promoted_to": "docs/plans/0002-browser-extension.md"
+}
