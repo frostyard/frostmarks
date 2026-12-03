@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Every MCP request, including a retried one, checks permissions.contains for the exact destination before it is sent; a loss stops with needs-permission, sends nothing and keeps the stored tokens.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 3, B2, 2026-12-03",
+  "promoted_to": "extension/src/mcp.test.ts"
+}

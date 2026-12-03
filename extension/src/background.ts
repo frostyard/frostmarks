@@ -48,6 +48,12 @@ async function handle(raw: unknown): Promise<unknown> {
         return { ok: true, granted: await service.requestPermission() };
       case "connect":
         return { ok: true, ...(await service.connect()), ...(await snapshot()) };
+      case "requestAccess":
+        return { ok: true, request: await service.requestAccess(), ...(await snapshot()) };
+      case "openApproval":
+        return { ok: true, opened: await service.openApproval() };
+      case "checkTools":
+        return { ok: true, tools: await service.checkTools(), ...(await snapshot()) };
       case "signOut":
         return { ok: true, ...(await service.signOut()), ...(await snapshot()) };
       default:
