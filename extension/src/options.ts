@@ -1,48 +1,129 @@
 import { browserApi } from "./browser";
+import { type OptionsView, optionsAfterOpenFailure, optionsView } from "./options-state";
 import { requestHostPermission } from "./permission";
-import { isRecord } from "./state";
+import { type ExtensionState, isRecord } from "./state";
 
-// The options page runs setup through the background. P2-S1's later slice
-// adds the access request and every planned user state.
+// The options page runs setup through the background and shows the design's
+// states. It never polls: Check again reads the tool list once.
 const api = browserApi();
 
-function byId<T extends HTMLElement>(id: string): T {
+function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
   if (!found) throw new Error(`the options page has no #${id}`);
   return found as T;
 }
 
-const address = byId<HTMLInputElement>("address");
-const connect = byId<HTMLButtonElement>("connect");
-const signOut = byId<HTMLButtonElement>("sign-out");
-const status = byId("status");
+const address = element<HTMLInputElement>("address");
+const connect = element<HTMLButtonElement>("connect");
+const signOut = element<HTMLButtonElement>("sign-out");
+const openApproval = element<HTMLButtonElement>("open-approval");
+const askAgain = element<HTMLButtonElement>("ask-again");
+const checkAgain = element<HTMLButtonElement>("check-again");
+const status = element("status");
+const detail = element("detail");
+const permissionNote = element("permission-note");
 
 interface Reply {
   ok?: boolean;
+  code?: string;
   message?: string;
-  state?: { origin?: string; tools?: string[] };
+  step?: string;
+  state?: ExtensionState;
   permission?: boolean;
+  granted?: boolean;
+  revoked?: boolean;
+  revokeFailed?: boolean;
 }
+
+let revokeFailed = false;
+let notice: string | undefined;
 
 async function send(op: string, extra: Record<string, unknown> = {}): Promise<Reply> {
   const reply: unknown = await api.runtime.sendMessage({ op, ...extra });
   return isRecord(reply) ? (reply as Reply) : { ok: false, message: "no answer" };
 }
 
-function render(reply: Reply): void {
-  if (!reply.ok) status.textContent = reply.message ?? "Something went wrong";
-  else if (reply.message) status.textContent = reply.message;
-  else if (!reply.permission) status.textContent = "Needs permission for lodge";
-  else status.textContent = reply.state?.tools?.length ? "Ready" : "Not set up yet";
+function showButton(button: HTMLButtonElement, visible: boolean): void {
+  button.hidden = !visible;
 }
 
-async function refresh(): Promise<void> {
+function renderView(view: OptionsView, state: ExtensionState, notice?: string): void {
+  status.textContent = notice ?? view.title;
+  detail.textContent = view.detail ?? "";
+  permissionNote.textContent = state.origin ? `Host permission asked for: ${state.origin}` : "";
+  showButton(connect, view.actions.connect);
+  showButton(openApproval, view.actions.openApproval);
+  showButton(askAgain, view.actions.askAgain);
+  showButton(checkAgain, view.actions.checkAgain);
+  showButton(signOut, view.actions.signOut);
+}
+
+function render(reply: Reply): void {
+  if (reply.ok && reply.message) notice = reply.message;
+  if (!reply.ok) {
+    status.textContent = reply.message ?? "Something went wrong";
+    detail.textContent = "";
+    for (const button of [connect, openApproval, askAgain, checkAgain, signOut]) showButton(button, false);
+    return;
+  }
+  const state = reply.state ?? { version: 1 };
+  const view = optionsView({
+    state,
+    now: Date.now(),
+    permission: reply.permission ?? false,
+    revokeFailed,
+  });
+  renderView(view, state, notice);
+}
+
+// loadCached is an internal re-render after an action: it never lists tools.
+async function loadCached(): Promise<void> {
   const reply = await send("load");
   if (reply.state?.origin) address.value = reply.state.origin;
   render(reply);
 }
 
+// openPage is a user's open: step 5 lists the tools fresh, once, with no poll.
+async function openPage(): Promise<void> {
+  notice = undefined;
+  const reply = await send("openOptions");
+  if (reply.state?.origin) address.value = reply.state.origin;
+  if (reply.ok) {
+    render(reply);
+    return;
+  }
+  // A failed fresh open keeps its error, but the cached state's actions stay
+  // available: Check again and Sign out for a session, Connect to sign in.
+  const cached = await send("load");
+  if (!cached.ok) {
+    render(reply);
+    return;
+  }
+  if (cached.state?.origin) address.value = cached.state.origin;
+  const state = cached.state ?? { version: 1 };
+  renderView(
+    optionsAfterOpenFailure({
+      state,
+      now: Date.now(),
+      permission: cached.permission ?? false,
+      revokeFailed,
+      message: reply.message ?? "lodge could not be reached",
+    }),
+    state,
+  );
+}
+
+async function run(action: () => Promise<void>): Promise<void> {
+  notice = undefined;
+  try {
+    await action();
+  } finally {
+    await loadCached();
+  }
+}
+
 connect.addEventListener("click", () => {
+  notice = undefined;
   // The permission call must happen synchronously inside this user action:
   // Firefox opens its prompt only in that window.
   let permission: ReturnType<typeof requestHostPermission>;
@@ -52,26 +133,55 @@ connect.addEventListener("click", () => {
     status.textContent = error instanceof Error ? error.message : String(error);
     return;
   }
-  void (async () => {
-    connect.disabled = true;
-    try {
-      const set = await send("setAddress", { address: address.value });
-      if (!set.ok || !(await permission.granted)) {
-        render(set.ok ? { ...set, permission: false } : set);
-        return;
-      }
-      render(await send("connect"));
-    } finally {
-      connect.disabled = false;
+  void run(async () => {
+    const set = await send("setAddress", { address: address.value });
+    if (!set.ok) {
+      render(set);
+      return;
     }
-  })();
+    if (!(await permission.granted)) {
+      render({ ...set, permission: false });
+      return;
+    }
+    const connected = await send("connect");
+    if (!connected.ok) {
+      render(connected);
+      return;
+    }
+    render(connected);
+    if (connected.step === "access") {
+      const request = await send("requestAccess");
+      if (!request.ok) render(request);
+    }
+  });
+});
+
+askAgain.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("requestAccess");
+    if (!reply.ok) render(reply);
+  });
+});
+
+openApproval.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("openApproval");
+    if (!reply.ok) render(reply);
+  });
+});
+
+checkAgain.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("checkTools");
+    if (!reply.ok) render(reply);
+  });
 });
 
 signOut.addEventListener("click", () => {
-  void (async () => {
+  void run(async () => {
     const reply = await send("signOut");
-    status.textContent = reply.ok ? "Signed out here" : (reply.message ?? "Something went wrong");
-  })();
+    revokeFailed = reply.revokeFailed ?? false;
+  });
 });
 
-void refresh();
+void openPage();
