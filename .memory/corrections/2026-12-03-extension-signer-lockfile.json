@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "release.yml",
+  "correction": "The signing job's tools come from the repository's frozen lockfile with install scripts off, packed by a secretless job, never from an unlocked global install, and the signing job checks out no code and runs nothing from the build's artifacts.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 4",
+  "promoted_to": "internal/workflowcheck/release_signing_test.go"
+}

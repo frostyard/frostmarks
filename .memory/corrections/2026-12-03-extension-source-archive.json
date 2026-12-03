@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "release.yml, extension/SOURCE.md",
+  "correction": "Mozilla asks for the unreadable build's source and reproducible instructions: the secretless build job archives the tagged commit's extension directory with its SOURCE.md, and the signing job passes it with --upload-source-code without executing it.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 7",
+  "promoted_to": "internal/workflowcheck/release_signing_test.go"
+}

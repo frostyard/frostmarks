@@ -26,9 +26,32 @@ group- or world-writable.
 | `/usr/share/lodge/apps/marks/manifest.json` | 0644 | the hearth manifest, a copy of `gen/manifest.json` |
 | `/usr/share/lodge/apps/marks/tools.json` | 0644 | the tool catalog, written from the generated tools |
 | `/usr/share/lodge/apps/marks/web/` | 0755, files 0644 | the web UI: `index.html`, `icon.svg`, and its scripts and styles under `assets/` |
+| `/usr/share/lodge/apps/marks/web/extension/` | 0755, files 0644 | the browser extension: `frostmarks-firefox.xpi`, `frostmarks-chromium.zip` and `files.json` |
 | `/usr/lib/systemd/system/frostmarks.socket` | 0644 | the app socket's unit |
 | `/usr/lib/systemd/system/frostmarks.service` | 0644 | the daemon's unit |
 | `/usr/lib/sysusers.d/frostmarks.conf` | 0644 | user `frostmarks`, its group `lodge-apps`, and group and user `lodge` |
+
+### The extension's files
+
+`extension/files.json` names the 2 archives of the browser extension
+([design/browser-extension.md](../design/browser-extension.md), Build and
+release):
+
+```json
+{
+  "files": [
+    {"name": "frostmarks-firefox.xpi", "size": 0, "sha256": "<64 hex>", "signed": true},
+    {"name": "frostmarks-chromium.zip", "size": 0, "sha256": "<64 hex>", "signed": true}
+  ]
+}
+```
+
+The Firefox entry is first. `size` and `sha256` are the archive's own bytes in
+the package, and `signed` MUST be true: a release ships the `.xpi` that Mozilla
+signed and Firefox accepted. `internal/cmd/debcheck` fails on a missing file, a
+size or hash that differs, or `signed: false`. `internal/cmd/stage
+-extension-unsigned` writes a development tree whose entries are marked
+`"signed": false`, for the browser checks; `make deb` never writes it.
 
 The control fields are `Package: frostyard-frostmarks`, `Version: <version>`,
 `Architecture: amd64` and `Depends: systemd`. The control archive holds only

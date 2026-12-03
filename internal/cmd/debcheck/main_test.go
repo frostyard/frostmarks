@@ -4,9 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -84,6 +87,7 @@ func good() archive {
 		{name: "usr/lib/systemd/system/frostmarks.socket", kind: tar.TypeReg, perm: 0o644, body: []byte(unitBody)},
 		{name: "usr/lib/sysusers.d/frostmarks.conf", kind: tar.TypeReg, perm: 0o644, body: []byte("g lodge -\n")},
 	}
+	data = append(data, extensionMembers(true)...)
 	return archive{
 		fields: [][2]string{
 			{fieldPackage, wantPackage},
@@ -138,6 +142,99 @@ func tarball(t *testing.T, members []testMember) []byte {
 		t.Fatalf("close the compressor: %v", err)
 	}
 	return raw.Bytes()
+}
+
+// extensionFileBodies are the bodies of the extension's 2 archives.
+var extensionFileBodies = map[string]string{
+	firefoxName:  "PK\x03\x04signed add-on\n",
+	chromiumName: "PK\x03\x04chromium build\n",
+}
+
+// extensionMembers returns the extension's 3 data members: the 2 archives and
+// files.json, whose hashes and sizes are the archives' own.
+func extensionMembers(signed bool) []testMember {
+	manifest := extensionFiles{}
+	var members []testMember
+	for _, name := range []string{firefoxName, chromiumName} {
+		body := []byte(extensionFileBodies[name])
+		sum := sha256.Sum256(body)
+		manifest.Files = append(manifest.Files, extensionFile{
+			Name:   name,
+			Size:   int64(len(body)),
+			SHA256: hex.EncodeToString(sum[:]),
+			Signed: signed,
+		})
+		members = append(members, testMember{name: path.Join(extensionDir, name), kind: tar.TypeReg, perm: 0o644, body: body})
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		panic(err)
+	}
+	members = append(members, testMember{name: path.Join(extensionDir, filesName), kind: tar.TypeReg, perm: 0o644, body: encoded})
+	return members
+}
+
+// editManifest rewrites 1 package's files.json with the change given.
+func editManifest(t *testing.T, a *archive, change func(*extensionFiles)) {
+	t.Helper()
+	want := path.Join(extensionDir, filesName)
+	for i, member := range a.data {
+		if member.name != want {
+			continue
+		}
+		var manifest extensionFiles
+		if err := json.Unmarshal(member.body, &manifest); err != nil {
+			t.Fatalf("read files.json: %v", err)
+		}
+		change(&manifest)
+		body, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatalf("write files.json: %v", err)
+		}
+		a.data[i].body = body
+		return
+	}
+	t.Fatalf("the package holds no %s", want)
+}
+
+// TestDebcheckRefusesUnsignedXPI checks a development tree's package: files.json
+// marks the archives unsigned, and the check refuses it.
+func TestDebcheckRefusesUnsignedXPI(t *testing.T) {
+	a := good()
+	editManifest(t, &a, func(manifest *extensionFiles) {
+		for i := range manifest.Files {
+			manifest.Files[i].Signed = false
+		}
+	})
+	pkg, err := readDeb(write(t, a))
+	if err != nil {
+		t.Fatalf("readDeb: %v", err)
+	}
+	problems := pkg.problems(version)
+	if !contains(problems, firefoxName+" is marked signed: false") {
+		t.Errorf("the problems %v hold no refusal of the unsigned .xpi", problems)
+	}
+}
+
+// TestDebcheckRefusesHashMismatch checks files.json's hash of the signed .xpi
+// against the archive's own bytes: a differing hash is refused.
+func TestDebcheckRefusesHashMismatch(t *testing.T) {
+	a := good()
+	editManifest(t, &a, func(manifest *extensionFiles) {
+		for i := range manifest.Files {
+			if manifest.Files[i].Name == firefoxName {
+				manifest.Files[i].SHA256 = strings.Repeat("0", 64)
+			}
+		}
+	})
+	pkg, err := readDeb(write(t, a))
+	if err != nil {
+		t.Fatalf("readDeb: %v", err)
+	}
+	problems := pkg.problems(version)
+	if !contains(problems, firefoxName+" has the SHA-256") {
+		t.Errorf("the problems %v hold no refusal of the differing hash", problems)
+	}
 }
 
 // arArchive returns 1 ar archive of the members given, as the ar format writes

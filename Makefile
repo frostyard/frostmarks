@@ -173,13 +173,20 @@ extension-lint: ## Lint the unsigned Firefox build with web-ext --self-hosted (n
 # reads the package back in Go. make web-build writes web/dist first.
 WEB_DIST := web/dist
 
-deb: ## Build the .deb into dist/ (DEB_VERSION, and a built web/dist; nfpm)
+# The release's signed extension files: the Firefox .xpi that Firefox accepted
+# and the Chromium .zip, in 1 directory (docs/design/browser-extension.md). A
+# release supplies both; the package's check refuses a missing file or an
+# unsigned 1, so no developer tree fakes them.
+EXTENSION_DIR ?=
+
+deb: ## Build the .deb into dist/ (DEB_VERSION, EXTENSION_DIR, and a built web/dist; nfpm)
 	@test -n "$(DEB_VERSION)" || { echo "make deb needs DEB_VERSION, such as DEB_VERSION=0.1.0"; exit 1; }
+	@test -n "$(EXTENSION_DIR)" || { echo "make deb needs EXTENSION_DIR: the signed Firefox .xpi and the Chromium .zip in 1 directory"; exit 1; }
 	@test -f "$(WEB_DIST)/index.html" || { echo "$(WEB_DIST) is not built: run make web-build (nsl)"; exit 1; }
 	rm -rf build/deb
 	mkdir -p build/deb/bin dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(DEB_VERSION)" -o build/deb/bin/ ./cmd/frostmarksd ./cmd/marksctl
-	go run ./internal/cmd/stage -version "$(DEB_VERSION)" -bin build/deb/bin -web "$(WEB_DIST)" -out build/deb/root
+	go run ./internal/cmd/stage -version "$(DEB_VERSION)" -bin build/deb/bin -web "$(WEB_DIST)" -out build/deb/root -extension "$(EXTENSION_DIR)"
 	DEB_VERSION=$(DEB_VERSION) nfpm package -p deb -f packaging/nfpm.yaml -t dist/
 	$(MAKE) --no-print-directory deb-check
 

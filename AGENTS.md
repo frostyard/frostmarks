@@ -187,11 +187,22 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   verifies the archive and its sidecar, and calls API v5 Upload Create and
   Upload Detail with a fresh JWT per request. It creates no version and signs
   nothing.
-- A `vX.Y.Z` tag runs `.github/workflows/release.yml`: `make web-build`, then
-  `make deb`, which stages the tree (`internal/cmd/stage`), builds
+- A `vX.Y.Z` tag runs `.github/workflows/release.yml`, in this order: a build
+  job with no secret compiles the unsigned extension, the web UI and the
+  extension's source archive; a signer job with no secret installs the
+  lockfile's tools with their scripts off; a signing job holds
+  `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` as `WEB_EXT_API_KEY` and
+  `WEB_EXT_API_SECRET` in its sign step alone, checks out no code and sends the
+  Firefox build and its source to Mozilla's API; a check job installs the
+  signed `.xpi` in a normal headless Firefox ESR profile from Mozilla's pinned
+  archive, with signatures required; and the package job runs `make web-build`,
+  then `make deb` with `EXTENSION_DIR`, the signed `.xpi` and the Chromium
+  `.zip`. `make deb` stages the tree (`internal/cmd/stage`, which writes
+  `extension/files.json`), builds
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`
-  pins, and checks it (`internal/cmd/debcheck`); the release job attests the
-  package and attaches it to the GitHub release. The `go install` lines of
+  pins, and checks it (`internal/cmd/debcheck`). A failed or timed-out signing
+  fails the run before any package is built. The release job attests the
+  package and attaches it and the extension's 2 files to the GitHub release. The `go install` lines of
   `README.md` use `@latest`, the newest tag.
 - The tags are the record of each release, so this file names no latest
   version. The newest 1 is the first line of
