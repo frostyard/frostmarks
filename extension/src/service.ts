@@ -1,0 +1,408 @@
+import { hostPattern, lodgeOrigin, sameHost } from "./address";
+import type { BrowserApi } from "./browser";
+import { randomToken, s256 } from "./crypto";
+import { ServiceError } from "./errors";
+import {
+  type Client,
+  type ExtensionState,
+  emptyState,
+  isRecord,
+  STORAGE_KEY,
+  setupStep,
+  stateFromStorage,
+  type Tokens,
+} from "./state";
+
+export interface HttpResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}
+
+export type FetchLike = (url: string, init?: RequestInit) => Promise<HttpResponse>;
+
+export interface ServiceOptions {
+  api: BrowserApi;
+  fetch?: FetchLike;
+  now?: () => number;
+  clientName?: string;
+  storageKey?: string;
+  // The E2E build (never released) sees each access token as ending 60
+  // seconds after it was issued, with a 10-second refresh threshold.
+  e2e?: boolean;
+}
+
+interface OauthTokensReply {
+  access_token?: unknown;
+  refresh_token?: unknown;
+  expires_in?: unknown;
+  [key: string]: unknown;
+}
+
+function accessTokenLifetimeMs(e2e: boolean, expiresIn: unknown): number {
+  if (e2e) return 60_000;
+  return typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn * 1000 : 3_600_000;
+}
+
+function errorCode(body: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (isRecord(parsed) && typeof parsed.error === "string") return parsed.error;
+  } catch {
+    // A non-JSON refusal has no code.
+  }
+  return undefined;
+}
+
+// ExtensionService owns the persisted setup state and is the only part that
+// talks to lodge. One instance runs in the background; a refresh is
+// serialized on it, and the MCP session is kept in memory.
+export class ExtensionService {
+  private readonly api: BrowserApi;
+  private readonly fetch: FetchLike;
+  private readonly now: () => number;
+  private readonly clientName: string;
+  private readonly storageKey: string;
+  private readonly e2e: boolean;
+  private state: ExtensionState = emptyState();
+  private refreshInFlight: Promise<Tokens> | null = null;
+  // epoch changes when the address or the sign-in changes. An operation that
+  // finishes later must not write a client or tokens into the new connection.
+  private epoch = 0;
+  // Address changes run one at a time: an overlapping change waits for the
+  // previous sign-out, so no credential is paired with another origin.
+  private addressChain: Promise<void> = Promise.resolve();
+
+  constructor(options: ServiceOptions) {
+    this.api = options.api;
+    this.fetch = options.fetch ?? ((url, init) => fetch(url, init));
+    this.now = options.now ?? (() => Date.now());
+    const gecko = /Firefox\//.test(globalThis.navigator?.userAgent ?? "");
+    this.clientName = options.clientName ?? `frostmarks extension (${gecko ? "Firefox" : "Chromium"})`;
+    this.storageKey = options.storageKey ?? STORAGE_KEY;
+    this.e2e = options.e2e ?? false;
+  }
+
+  get current(): ExtensionState {
+    return this.state;
+  }
+
+  get step() {
+    return setupStep(this.state);
+  }
+
+  async load(): Promise<ExtensionState> {
+    const stored = await this.api.storage["local"].get(this.storageKey);
+    this.state = stateFromStorage(stored[this.storageKey]);
+    return this.state;
+  }
+
+  private async persist(): Promise<void> {
+    await this.api.storage["local"].set({ [this.storageKey]: this.state });
+  }
+
+  hasPermission(): Promise<boolean> {
+    if (!this.state.origin) return Promise.resolve(false);
+    return this.api.permissions.contains({ origins: [hostPattern(this.state.origin)] });
+  }
+
+  requestPermission(): Promise<boolean> {
+    if (!this.state.origin) return Promise.resolve(false);
+    return this.api.permissions.request({ origins: [hostPattern(this.state.origin)] });
+  }
+
+  // setAddress keeps the stored origin with its port, while the permission is
+  // the scheme and host without it. A new address signs out of the old one,
+  // as Sign out does, and removes the old host's permission unless the new
+  // address is the same scheme and host (a new port keeps it).
+  setAddress(raw: string): Promise<{ origin: string; pattern: string; permissionRemoved: boolean }> {
+    const origin = lodgeOrigin(raw);
+    const run = this.addressChain.then(() => this.doSetAddress(origin));
+    this.addressChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async doSetAddress(origin: string): Promise<{ origin: string; pattern: string; permissionRemoved: boolean }> {
+    const previous = this.state.origin;
+    let permissionRemoved = false;
+    if (previous && previous !== origin) {
+      await this.signOut();
+      this.state.client = undefined;
+      this.state.redirectUri = undefined;
+      if (!sameHost(previous, origin)) {
+        await this.api.permissions.remove({ origins: [hostPattern(previous)] });
+        permissionRemoved = true;
+      }
+    }
+    if (previous !== origin) this.epoch += 1;
+    this.state.origin = origin;
+    await this.persist();
+    return { origin, pattern: hostPattern(origin), permissionRemoved };
+  }
+
+  private isCurrent(origin: string, epoch: number, refresh?: string): boolean {
+    if (this.epoch !== epoch || this.state.origin !== origin) return false;
+    if (refresh !== undefined && this.state.tokens?.refresh !== refresh) return false;
+    return true;
+  }
+
+  private assertCurrent(origin: string, epoch: number, refresh?: string): void {
+    if (!this.isCurrent(origin, epoch, refresh)) {
+      throw new ServiceError("stale", "The address or the sign-in changed; the result is discarded");
+    }
+  }
+
+  // Every outbound OAuth request checks the exact destination's host
+  // permission first, and a lost permission keeps the stored credentials.
+  private async assertOriginPermission(origin: string): Promise<void> {
+    const granted = await this.api.permissions.contains({ origins: [hostPattern(origin)] });
+    if (!granted) throw new ServiceError("needs-permission", "Needs permission for lodge");
+  }
+
+  // isUnboundExpired retires only a client this extension registered more than
+  // lodge's 24-hour window ago that no sign-in ever bound. A client with tokens
+  // or with any sign-in history is kept.
+  private isUnboundExpired(client: Client): boolean {
+    if (client.everBound || client.registeredAt === undefined) return false;
+    return this.now() - client.registeredAt >= 24 * 60 * 60 * 1000;
+  }
+
+  // ensureClient reuses the client only while the origin and the browser's
+  // redirect URI are both the same; otherwise it registers again. It is bound
+  // to the origin and epoch of the operation that asked.
+  async ensureClient(origin = this.state.origin, epoch = this.epoch): Promise<Client> {
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const redirectUri = this.api.identity.getRedirectURL();
+    const existing = this.state.client;
+    if (existing && existing.origin === origin && existing.redirectUri === redirectUri) {
+      if (!this.isUnboundExpired(existing)) return existing;
+      this.assertCurrent(origin, epoch);
+      this.state.client = undefined;
+      this.state.redirectUri = undefined;
+      await this.persist();
+    }
+    await this.assertOriginPermission(origin);
+    const response = await this.fetch(`${origin}/oauth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        client_name: this.clientName,
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    const text = await response.text();
+    this.assertCurrent(origin, epoch);
+    if (response.status !== 201) {
+      throw new ServiceError("register-failed", text.trim() || `register answered ${response.status}`, response.status);
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new ServiceError("register-failed", "register did not answer JSON", response.status);
+    }
+    if (!isRecord(body) || typeof body.client_id !== "string" || body.client_id === "") {
+      throw new ServiceError("register-failed", "register answered no client_id", response.status);
+    }
+    this.assertCurrent(origin, epoch);
+    const client: Client = { id: body.client_id, redirectUri, origin, registeredAt: this.now(), everBound: false };
+    this.state.client = client;
+    this.state.redirectUri = redirectUri;
+    await this.persist();
+    return client;
+  }
+
+  // connect runs the setup steps up to sign-in. An invalid_client at the
+  // token step clears the client, and setup registers once more.
+  async connect(): Promise<{ step: string }> {
+    const origin = this.state.origin;
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const epoch = this.epoch;
+    if (!(await this.hasPermission())) {
+      throw new ServiceError("needs-permission", "Needs permission for lodge");
+    }
+    this.assertCurrent(origin, epoch);
+    if (this.state.tokens) return { step: setupStep(this.state) };
+    let retried = false;
+    for (;;) {
+      const client = await this.ensureClient(origin, epoch);
+      try {
+        await this.signIn(client, origin, epoch);
+        this.assertCurrent(origin, epoch);
+        return { step: setupStep(this.state) };
+      } catch (error) {
+        if (error instanceof ServiceError && error.code === "invalid-client" && !retried) {
+          retried = true;
+          this.assertCurrent(origin, epoch);
+          this.state.client = undefined;
+          this.state.redirectUri = undefined;
+          await this.persist();
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  // signIn runs the web-auth flow with a fresh state and PKCE verifier, and
+  // checks `state` before it swaps the code. A mismatch sends no token request.
+  async signIn(client: Client, origin = this.state.origin, epoch = this.epoch): Promise<void> {
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const verifier = randomToken(32);
+    const challenge = await s256(verifier);
+    const stateParam = randomToken(16);
+    const authorize = new URL("/oauth/authorize", origin);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", client.id);
+    authorize.searchParams.set("redirect_uri", client.redirectUri);
+    authorize.searchParams.set("scope", "mcp");
+    authorize.searchParams.set("state", stateParam);
+    authorize.searchParams.set("code_challenge", challenge);
+    authorize.searchParams.set("code_challenge_method", "S256");
+    await this.assertOriginPermission(origin);
+
+    let redirect: string | undefined;
+    try {
+      redirect = await this.api.identity.launchWebAuthFlow({ url: authorize.href, interactive: true });
+    } catch (error) {
+      throw new ServiceError("signin-cancelled", error instanceof Error ? error.message : String(error));
+    }
+    if (!redirect) throw new ServiceError("signin-cancelled", "The sign-in flow closed without an answer");
+    const back = new URL(redirect);
+    const code = back.searchParams.get("code");
+    if (!code) throw new ServiceError("signin-cancelled", "The sign-in flow answered no code");
+    if (back.searchParams.get("state") !== stateParam) {
+      throw new ServiceError("state-mismatch", "state mismatch: the code is refused");
+    }
+    this.assertCurrent(origin, epoch);
+
+    const response = await this.postForm(origin, "/oauth/token", {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: client.redirectUri,
+      client_id: client.id,
+      code_verifier: verifier,
+    });
+    const text = await response.text();
+    if (response.status !== 200) {
+      const code = errorCode(text);
+      if (code === "invalid_client") {
+        throw new ServiceError("invalid-client", "lodge refused the client", response.status);
+      }
+      throw new ServiceError("token-failed", text.trim() || `token answered ${response.status}`, response.status);
+    }
+    const body = JSON.parse(text) as OauthTokensReply;
+    if (typeof body.access_token !== "string" || typeof body.refresh_token !== "string") {
+      throw new ServiceError("token-failed", "the token reply is missing a token", response.status);
+    }
+    this.assertCurrent(origin, epoch);
+    this.state.tokens = {
+      access: body.access_token,
+      refresh: body.refresh_token,
+      expiresAt: this.now() + accessTokenLifetimeMs(this.e2e, body.expires_in),
+    };
+    if (this.state.client) this.state.client.everBound = true;
+    await this.persist();
+  }
+
+  // accessToken refreshes an access token that ends within the threshold.
+  async accessToken(): Promise<string> {
+    const tokens = this.state.tokens;
+    if (!tokens) throw new ServiceError("signin-required", "Sign in again");
+    const threshold = this.e2e ? 10_000 : 60_000;
+    if (tokens.expiresAt - this.now() > threshold) return tokens.access;
+    return (await this.refresh()).access;
+  }
+
+  // refresh is serialized: concurrent callers share one refresh, because
+  // lodge revokes a token family when a refresh token is used twice.
+  refresh(): Promise<Tokens> {
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const running = this.doRefresh().finally(() => {
+      this.refreshInFlight = null;
+    });
+    this.refreshInFlight = running;
+    return running;
+  }
+
+  private async doRefresh(): Promise<Tokens> {
+    const tokens = this.state.tokens;
+    const origin = this.state.origin;
+    const epoch = this.epoch;
+    if (!tokens?.refresh || !origin) throw new ServiceError("signin-required", "Sign in again");
+    const response = await this.postForm(origin, "/oauth/token", {
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh,
+      client_id: this.state.client?.id ?? "",
+    });
+    const text = await response.text();
+    this.assertCurrent(origin, epoch, tokens.refresh);
+    if (response.status !== 200) {
+      await this.clearTokens();
+      throw new ServiceError("refresh-refused", "lodge refused the refresh", response.status);
+    }
+    const body = JSON.parse(text) as OauthTokensReply;
+    if (typeof body.access_token !== "string") {
+      await this.clearTokens();
+      throw new ServiceError("refresh-refused", "the refresh reply is missing an access token", response.status);
+    }
+    this.assertCurrent(origin, epoch, tokens.refresh);
+    const next: Tokens = {
+      access: body.access_token,
+      refresh: typeof body.refresh_token === "string" ? body.refresh_token : tokens.refresh,
+      expiresAt: this.now() + accessTokenLifetimeMs(this.e2e, body.expires_in),
+    };
+    this.state.tokens = next;
+    // The rotated pair is written together, in one storage write.
+    await this.persist();
+    return next;
+  }
+
+  // signOut revokes the refresh token, then clears the local state whether or
+  // not the call worked. It keeps the address and the client.
+  async signOut(): Promise<{ revokeFailed: boolean }> {
+    const epoch = ++this.epoch;
+    const tokens = this.state.tokens;
+    let revokeFailed = false;
+    if (tokens?.refresh) {
+      try {
+        const response = await this.postForm(this.state.origin ?? "", "/oauth/revoke", {
+          token: tokens.refresh,
+          token_type_hint: "refresh_token",
+          client_id: this.state.client?.id ?? "",
+        });
+        await response.text();
+        revokeFailed = response.status < 200 || response.status >= 300;
+      } catch {
+        revokeFailed = true;
+      }
+    }
+    if (this.epoch !== epoch) return { revokeFailed };
+    this.state.tokens = undefined;
+    this.state.request = undefined;
+    this.state.tools = undefined;
+    await this.persist();
+    return { revokeFailed };
+  }
+
+  private async clearTokens(): Promise<void> {
+    this.state.tokens = undefined;
+    await this.persist();
+  }
+
+  private async postForm(origin: string, path: string, fields: Record<string, string>): Promise<HttpResponse> {
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    await this.assertOriginPermission(origin);
+    const body = new URLSearchParams();
+    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+    return this.fetch(`${origin}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: body.toString(),
+    });
+  }
+}

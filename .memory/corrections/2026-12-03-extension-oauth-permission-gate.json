@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Every outbound OAuth request, including a retried one, checks permissions.contains for the exact destination and stops with needs-permission when it is gone, keeping the stored tokens and asking for no broader permission.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 2, A4, 2026-12-03",
+  "promoted_to": "extension/src/service.test.ts"
+}

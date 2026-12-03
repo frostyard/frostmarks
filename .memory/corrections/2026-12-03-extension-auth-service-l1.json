@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "The auth service is an exact L1 risk path under permission-checks because it runs the OAuth authorization flow and stores the access and refresh credentials.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 2, A7, 2026-12-03",
+  "promoted_to": "internal/workflowcheck/baseline_test.go"
+}
