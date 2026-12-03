@@ -296,6 +296,33 @@ func TestRiskPaths(t *testing.T) {
 	t.Logf("%d globs, %d protected boundaries", len(cfg.Paths), len(boundaries))
 }
 
+// TestExtensionSupplyChainRiskPaths guards the browser extension's supply
+// chain: its package manifest, frozen lock file and pnpm workspace are L1,
+// because the workspace decides which dependency build scripts the frozen
+// install may run.
+func TestExtensionSupplyChainRiskPaths(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "risk-paths.json"))
+	if err != nil {
+		t.Fatalf(".github/risk-paths.json: %v", err)
+	}
+	var cfg riskPathFile
+	if err := json.Unmarshal(data, &cfg, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatalf(".github/risk-paths.json: %v", err)
+	}
+	globs := []string{"extension/package.json", "extension/pnpm-lock.yaml", "extension/pnpm-workspace.yaml"}
+	levels := map[string]string{}
+	for _, entry := range cfg.Paths {
+		if slices.Contains(globs, entry.Glob) {
+			levels[entry.Glob] = entry.Level
+		}
+	}
+	for _, glob := range globs {
+		if levels[glob] != "L1" {
+			t.Errorf("%s is %q, want L1", glob, levels[glob])
+		}
+	}
+}
+
 // TestRiskPathProblems checks the validation of frostyard/core
 // docs/specs/risk-paths.md (rules B and C, ADR-0078) on in-memory lists.
 func TestRiskPathProblems(t *testing.T) {
