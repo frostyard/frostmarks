@@ -88,10 +88,13 @@ tab or a restarted worker resumes at the first step not done.
      through the same host-permission check as every other request.
      lodge checks the client before the token, so the check grants,
      changes and revokes nothing.
-   - A Connect makes at most 1 check and at most 1 new registration.
-     The retry limits stay as they are.
-   - **An exact 401 whose JSON `error` is `invalid_client`** means that
-     lodge does not know the client. The background registers again
+   - A Connect makes at most 1 client check, and permits at most 1
+     replacement registration after an `invalid_client`, whether that
+     answer comes from the code swap or from the client check. The
+     registration needed before the first sign-in attempt is unchanged.
+   - **When the client check gets an exact 401 whose JSON `error` is
+     `invalid_client`**, lodge does not know the client. The background
+     registers again
      (step 2) and saves the new client in place of the old one, then
      stops. It opens no second sign-in window on that click, and the
      options page says "lodge no longer knew this browser. Connect to sign
