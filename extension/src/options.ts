@@ -1,5 +1,5 @@
 import { browserApi } from "./browser";
-import { optionsView } from "./options-state";
+import { type OptionsView, optionsAfterOpenFailure, optionsView } from "./options-state";
 import { requestHostPermission } from "./permission";
 import { type ExtensionState, isRecord } from "./state";
 
@@ -46,11 +46,22 @@ function showButton(button: HTMLButtonElement, visible: boolean): void {
   button.hidden = !visible;
 }
 
+function renderView(view: OptionsView, state: ExtensionState): void {
+  status.textContent = view.title;
+  detail.textContent = view.detail ?? "";
+  permissionNote.textContent = state.origin ? `Host permission asked for: ${state.origin}` : "";
+  showButton(connect, view.actions.connect);
+  showButton(openApproval, view.actions.openApproval);
+  showButton(askAgain, view.actions.askAgain);
+  showButton(checkAgain, view.actions.checkAgain);
+  showButton(signOut, view.actions.signOut);
+}
+
 function render(reply: Reply): void {
   if (!reply.ok) {
     status.textContent = reply.message ?? "Something went wrong";
     detail.textContent = "";
-    for (const button of [openApproval, askAgain, checkAgain, signOut]) showButton(button, false);
+    for (const button of [connect, openApproval, askAgain, checkAgain, signOut]) showButton(button, false);
     return;
   }
   const state = reply.state ?? { version: 1 };
@@ -60,14 +71,7 @@ function render(reply: Reply): void {
     permission: reply.permission ?? false,
     revokeFailed,
   });
-  status.textContent = view.title;
-  detail.textContent = view.detail ?? "";
-  permissionNote.textContent = state.origin ? `Host permission asked for: ${state.origin}` : "";
-  showButton(connect, view.actions.connect);
-  showButton(openApproval, view.actions.openApproval);
-  showButton(askAgain, view.actions.askAgain);
-  showButton(checkAgain, view.actions.checkAgain);
-  showButton(signOut, view.actions.signOut);
+  renderView(view, state);
 }
 
 // loadCached is an internal re-render after an action: it never lists tools.
@@ -81,7 +85,29 @@ async function loadCached(): Promise<void> {
 async function openPage(): Promise<void> {
   const reply = await send("openOptions");
   if (reply.state?.origin) address.value = reply.state.origin;
-  render(reply);
+  if (reply.ok) {
+    render(reply);
+    return;
+  }
+  // A failed fresh open keeps its error, but the cached state's actions stay
+  // available: Check again and Sign out for a session, Connect to sign in.
+  const cached = await send("load");
+  if (!cached.ok) {
+    render(reply);
+    return;
+  }
+  if (cached.state?.origin) address.value = cached.state.origin;
+  const state = cached.state ?? { version: 1 };
+  renderView(
+    optionsAfterOpenFailure({
+      state,
+      now: Date.now(),
+      permission: cached.permission ?? false,
+      revokeFailed,
+      message: reply.message ?? "lodge could not be reached",
+    }),
+    state,
+  );
 }
 
 async function run(action: () => Promise<void>): Promise<void> {

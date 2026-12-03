@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A 401 on the MCP initialize handshake refreshes once and retries only the handshake; a second 401 clears the tokens and reports Sign in again, and no already sent tool call is replayed.",
+  "evidence": "round 1 independent review on ticket d1203-16, slice B, point 1, 2026-12-03",
+  "promoted_to": "extension/src/mcp.test.ts"
+}

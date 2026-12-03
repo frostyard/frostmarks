@@ -110,3 +110,14 @@ export function optionsView({ state, now, permission, revokeFailed }: ViewInput)
     actions: actions({ askAgain: true, checkAgain: true, signOut: true }),
   };
 }
+
+// optionsAfterOpenFailure keeps the cached state's recovery actions when a
+// fresh open cannot reach lodge. It shows the error as the detail, or before
+// the state's own detail, and never hides Check again, Sign out or Connect.
+export function optionsAfterOpenFailure(input: ViewInput & { message: string }): OptionsView {
+  const view = optionsView(input);
+  return {
+    ...view,
+    detail: view.detail ? `${input.message} ${view.detail}` : input.message,
+  };
+}

@@ -83,6 +83,54 @@ describe("the MCP client", () => {
     expect(lastTools?.headers.Authorization).toBe("Bearer access-2");
   });
 
+  it("refreshes once when initialize answers 401", async () => {
+    let initializeCalls = 0;
+    let tokenCalls = 0;
+    const { service } = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/token")) {
+        tokenCalls += 1;
+        return jsonResponse(200, { access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+      }
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        if (initializeCalls === 1) return jsonResponse(401, { error: { message: "expired" } });
+        return jsonResponse(200, mcpResult(1, { serverInfo: { name: "lodge" } }), { "Mcp-Session-Id": "session-2" });
+      }
+      if (rpc.method === "notifications/initialized") return textResponse(202, "");
+      return jsonResponse(500, {});
+    });
+
+    await service.initialize();
+
+    expect(initializeCalls).toBe(2);
+    expect(tokenCalls).toBe(1);
+    expect(service.current.tokens?.access).toBe("access-2");
+  });
+
+  it("signs out when initialize answers 401 twice", async () => {
+    let initializeCalls = 0;
+    let tokenCalls = 0;
+    const { service } = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/token")) {
+        tokenCalls += 1;
+        return jsonResponse(200, { access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+      }
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        return jsonResponse(401, { error: { message: "expired" } });
+      }
+      return jsonResponse(500, {});
+    });
+
+    await expect(service.initialize()).rejects.toMatchObject({ code: "signin-required" });
+
+    expect(initializeCalls).toBe(2);
+    expect(tokenCalls).toBe(1);
+    expect(service.current.tokens).toBeUndefined();
+  });
+
   it("does not retry a failure after the request was sent", async () => {
     let toolsCalls = 0;
     const { service, http } = await serviceWith((call) => {

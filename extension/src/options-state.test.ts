@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { optionsView } from "./options-state";
+import { optionsAfterOpenFailure, optionsView } from "./options-state";
 import { type ExtensionState, READ_TOOL, WRITE_TOOL } from "./state";
 
 const NOW = 1_000_000;
@@ -70,5 +70,30 @@ describe("options states", () => {
       revokeFailed: true,
     });
     expect(view.detail).toContain("lodge was not told");
+  });
+});
+
+describe("a failed fresh open", () => {
+  it("keeps the cached recovery actions and the error", () => {
+    const ready = optionsAfterOpenFailure({
+      state: state({ tools: [READ_TOOL, WRITE_TOOL] }),
+      now: NOW,
+      permission: true,
+      message: "lodge could not be reached",
+    });
+    expect(ready.kind).toBe("ready");
+    expect(ready.detail).toContain("lodge could not be reached");
+    expect(ready.actions.checkAgain).toBe(true);
+    expect(ready.actions.signOut).toBe(true);
+
+    const signedOut = optionsAfterOpenFailure({
+      state: state({ tokens: undefined }),
+      now: NOW,
+      permission: true,
+      message: "lodge could not be reached",
+    });
+    expect(signedOut.kind).toBe("signed-out");
+    expect(signedOut.actions.connect).toBe(true);
+    expect(signedOut.detail).toContain("lodge could not be reached");
   });
 });

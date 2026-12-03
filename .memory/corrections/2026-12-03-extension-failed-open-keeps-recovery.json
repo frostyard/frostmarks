@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A failed fresh options-page open keeps the error visible and renders the cached state's recovery actions: Check again and Sign out for an existing session, Connect when sign-in is needed.",
+  "evidence": "round 1 independent review on ticket d1203-16, slice B, point 2, 2026-12-03",
+  "promoted_to": "extension/src/options-state.test.ts"
+}

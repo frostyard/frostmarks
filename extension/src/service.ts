@@ -407,7 +407,7 @@ export class ExtensionService {
     if (!origin) throw new ServiceError("address", "Set lodge's address first");
     const epoch = this.epoch;
     this.sessionId = undefined;
-    const opened = await this.mcpPost({
+    let opened = await this.mcpPost({
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
@@ -417,6 +417,24 @@ export class ExtensionService {
         clientInfo: { name: "frostmarks-extension", version: "0.0.0" },
       },
     });
+    if (opened.status === 401) {
+      // Only the handshake is retried on a refresh; no tool call is replayed.
+      await this.refresh();
+      opened = await this.mcpPost({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "frostmarks-extension", version: "0.0.0" },
+        },
+      });
+      if (opened.status === 401) {
+        await this.clearTokens();
+        throw new ServiceError("signin-required", "Sign in again", opened.status);
+      }
+    }
     if (opened.status !== 200 || mcpError(opened.body)) {
       throw new ServiceError(
         "session-failed",
