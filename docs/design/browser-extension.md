@@ -72,20 +72,39 @@ tab or a restarted worker resumes at the first step not done.
    with the code. The background checks `state` before it swaps the code
    at `POST /oauth/token` for an access token (1 hour) and a refresh token
    (30 days).
-   - **A closed or failed flow** may be a cancel, or a client that lodge
-     has deleted or revoked: lodge's authorize page cannot send an unknown
-     client back to its redirect URI, so both look the same to the
-     extension. After such a flow, the background checks the client:
-     `POST /oauth/token` with `grant_type` `refresh_token`, a refresh token
-     that cannot be valid, and the client ID. The check sends none of the
-     user's tokens and changes nothing on lodge.
-   - `invalid_client` (401) means that lodge no longer knows the client.
-     The background clears it and registers again (step 2), at most once
-     for each Connect, and the options page says "lodge no longer knew
-     this browser. Connect to sign in again."
-   - Any other answer, `invalid_grant` (400) for a known client
-     included, or no answer, keeps the client. Setup stays at this step,
-     and Connect tries again.
+   - **The client check.** A flow that ends closed or with no code may be
+     a cancel, or a client that lodge has deleted or revoked: lodge's
+     authorize page cannot send an unknown client back to its redirect
+     URI, so both look the same to the extension. After such a flow, and
+     only then, the background checks the client. A `state` mismatch and
+     a failed code swap at `POST /oauth/token` are not this case, and get
+     no check.
+   - The check is 1 `POST /oauth/token` to the failed attempt's origin,
+     for the failed attempt's client ID: `grant_type` `refresh_token`,
+     `client_id`, and the fixed refresh token `frostmarks-client-check`.
+     That value is outside the grammar of lodge's refresh tokens, which
+     are `lgo_rt_` and fosite's HMAC form `<key>.<signature>`. It is never
+     a token read from storage. The request goes
+     through the same host-permission check as every other request.
+     lodge checks the client before the token, so the check grants,
+     changes and revokes nothing.
+   - A Connect makes at most 1 check and at most 1 new registration.
+     The retry limits stay as they are.
+   - **An exact 401 whose JSON `error` is `invalid_client`** means that
+     lodge does not know the client. The background registers again
+     (step 2) and saves the new client in place of the old one, then
+     stops. It opens no second sign-in window on that click, and the
+     options page says "lodge no longer knew this browser. Connect to sign
+     in again." If the new registration fails, setup stays at Register.
+   - Any other answer, a timeout, or a reply it cannot read keeps the old
+     client and the original failure. `invalid_grant` (400) is the answer
+     for a known client.
+   - A result that comes back after the address or the client has
+     changed is discarded.
+   - lodge's OAuth library also answers `invalid_client` when it cannot
+     read its client store. In that case the extension registers once
+     too many. The cost is 1 more consent approval; no bookmark or grant
+     is lost.
 4. **Access:** the background opens an MCP session on `/gateway/mcp` and
    calls `request_access` for app `marks`, with the items `marks:read` and
    `marks:write`, each on the folder `/`. It keeps the returned consent
@@ -197,9 +216,11 @@ tab or a restarted worker resumes at the first step not done.
   consent page. A client that no consent binds is deleted after 24 hours,
   and setup then starts again at Register.
 - **Revoking:** lodge's grants page revokes the extension's client or one
-  of its items. The next call fails, and the popup says so. lodge does not
-  know a revoked client from then on, so the next sign-in finds this with
-  the client check of setup step 3 and registers again. That check relies
+  of its items. The next call fails, and the popup says so. A revoked
+  client is unknown to lodge from then on, so the next sign-in finds this
+  with the client check of setup step 3 and registers again. A revoked
+  item leaves the client known: that check keeps it, and Ask again
+  requests the item again. That check relies
   on lodge's `invalid_client` answer for an unknown client, which lodge's
   [OAuth spec](https://github.com/frostyard/lodge/blob/main/docs/specs/oauth.md)
   pins from plan step P2-S5.
