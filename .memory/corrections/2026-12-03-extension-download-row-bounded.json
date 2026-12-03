@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "web/App.tsx",
+  "correction": "Lodge's app root is full-height and overflow-hidden, so the extension's download row was clipped under both routes; the app is 1 bounded flex column whose route box takes the remaining min-h-0 space and the row keeps its own.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 5",
+  "promoted_to": "web/src/ExtensionDownloads.test.tsx"
+}

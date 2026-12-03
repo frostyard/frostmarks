@@ -25,13 +25,16 @@ make ci        # what CI runs: verify, the generated code, race, cross-builds, t
 | `make web-check` | in the nsl machine: Biome, `tsc`, the Vitest tests of `web/`, and a fresh run of `web/src/gen` compared with the tree |
 | `make web-build` | in the nsl machine: the web UI into `web/dist` |
 | `make web-generate` | in the nsl machine: `web/src/gen` from the proto, with the pinned `protoc-gen-es` |
+| `make extension-check` | in the nsl machine: Biome, `tsc` and the Vitest tests of `extension/` |
+| `make extension-build` | in the nsl machine: the unsigned Firefox and Chromium builds into `build/extension/` |
+| `make extension-lint` | in the nsl machine: `web-ext lint --self-hosted` of the unsigned Firefox build, with no secret |
 | `make deb DEB_VERSION=X.Y.Z` | the `.deb` into `dist/`, from a built `web/dist`, then `make deb-check` |
 | `make site` | build this site into `site/dist`, in strict mode |
 
-`make ci` does not build the site: its 7 prerequisites are `verify`,
-`gen-check`, `race`, `cross`, `corrections-base`, `manifest-check` and
-`web-check`. Node and pnpm run only in the nsl machine; CI, whose runner has
-Node, runs the same targets with `IN_NSL='sh -c'`.
+`make ci` does not build the site: it runs `verify`, `gen-check`, `race`,
+`cross`, `corrections-base`, `manifest-check`, `web-check`, `extension-check`
+and `extension-lint`. Node and pnpm run only in the nsl machine; CI, whose
+runner has Node, runs the same targets with `IN_NSL='sh -c'`.
 
 ## The generated code
 

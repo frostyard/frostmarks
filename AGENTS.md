@@ -91,8 +91,10 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
 
 - **`make ci` is the command to run before a push** (frostyard/core ADR-0083):
   `verify gen-check race cross corrections-base manifest-check web-check
-  extension-check`. `web-check` and `extension-check` run in the nsl machine
-  `lodge` (`NSL_MACHINE`), and CI runs them with `IN_NSL='sh -c'`.
+  extension-check extension-lint`. `web-check`, `extension-check` and
+  `extension-lint` run in the nsl machine `lodge` (`NSL_MACHINE`), and CI runs
+  them with `IN_NSL='sh -c'`. `extension-lint` builds the unsigned Firefox
+  extension and lints it with `web-ext lint --self-hosted`, with no secret.
 - **Node, pnpm, Biome, TypeScript, Vitest and Vite run only in the nsl
   machine**, never on the host: `make web-check`, `make web-build`,
   `make web-generate`, `make web-fmt`. A change of the proto runs both

@@ -4,6 +4,7 @@
 import { type Lodge, splitRoute } from "@frostyard/lodge-client";
 import { useSyncExternalStore } from "react";
 import type { MarksAPI } from "./api";
+import { ExtensionDownloads } from "./ExtensionDownloads";
 import { ListView } from "./ListView";
 import { parseRoute } from "./route";
 import { SavePage } from "./SavePage";
@@ -21,8 +22,19 @@ export function App({ lodge, api }: { lodge: Lodge; api: MarksAPI }) {
   const route = useRoute(lodge);
   const { pathname, search } = splitRoute(route);
   const view = parseRoute(pathname, search);
-  if (view.kind === "save") {
-    return <SavePage key={route} lodge={lodge} api={api} url={view.url} title={view.title} />;
-  }
-  return <ListView lodge={lodge} api={api} folder={view.folder} query={view.query} />;
+  // 1 bounded column: the route takes the space that is left, and the download
+  // row keeps its own. Lodge's frame is full-height and overflow-hidden, so a
+  // route that fills the height first would clip the row.
+  const page =
+    view.kind === "save" ? (
+      <SavePage key={route} lodge={lodge} api={api} url={view.url} title={view.title} />
+    ) : (
+      <ListView lodge={lodge} api={api} folder={view.folder} query={view.query} />
+    );
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1">{page}</div>
+      <ExtensionDownloads />
+    </div>
+  );
 }

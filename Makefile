@@ -122,7 +122,7 @@ vulncheck: ## Report reachable vulnerabilities (govulncheck; needs the network)
 
 check: fmt verify ## Format, then verify (the developer gate)
 
-ci: verify gen-check race cross corrections-base manifest-check web-check extension-check ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
+ci: verify gen-check race cross corrections-base manifest-check web-check extension-check extension-lint ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
 
 clean: ## Remove build output
 	rm -rf build dist coverage.out coverage.html
@@ -155,12 +155,18 @@ web-fmt: ## Format web/ with Biome (nsl)
 # shares web/'s toolchain (pnpm, Biome, TypeScript, Vitest, Vite) and, like
 # web/, runs only in the nsl machine. A pull request builds it unsigned.
 EXTENSION_ENV = export GIT_CEILING_DIRECTORIES="$$PWD" && cd extension && pnpm install --frozen-lockfile --silent
+# The release's version, X.Y.Z, which the build writes into each manifest; an
+# unreleased build keeps the package's 0.0.0.
+EXTENSION_VERSION ?=
 
 extension-check: ## Lint (Biome), typecheck and test extension/ (nsl)
 	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run check'
 
 extension-build: ## Build the unsigned Firefox and Chromium extension into build/extension/ (nsl)
-	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build'
+	$(IN_NSL) '$(EXTENSION_ENV) && $(if $(EXTENSION_VERSION),EXTENSION_VERSION="$(EXTENSION_VERSION)" && )pnpm run build'
+
+extension-lint: ## Lint the unsigned Firefox build with web-ext --self-hosted (nsl)
+	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build && pnpm run lint:web-ext'
 
 # The .deb (docs/specs/lodge-app.md). make deb stages the install tree under
 # build/deb/root and hands it to the nFPM that mise.toml pins; make deb-check
