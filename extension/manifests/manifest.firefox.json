@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Frostmarks",
+  "version": "0.0.0",
+  "description": "Save the current tab to frostmarks, through lodge.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "identity"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "frostmarks@frostyard.invalid",
+      "strict_min_version": "140",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteContent"
+        ]
+      }
+    }
+  }
+}

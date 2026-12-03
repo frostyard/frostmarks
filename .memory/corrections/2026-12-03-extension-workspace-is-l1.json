@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "The browser extension's pnpm-workspace.yaml is an L1 risk path next to its package.json and lock file, because it controls the dependency build-script permissions that the frozen install may run.",
+  "evidence": "round 1 independent review on ticket d1203-16, slice A, 2026-12-03",
+  "promoted_to": "internal/workflowcheck/baseline_test.go"
+}

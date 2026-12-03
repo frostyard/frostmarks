@@ -138,6 +138,21 @@
       "why": "supply-chain: pnpm's install rules for the web UI, the build scripts that it allows"
     },
     {
+      "glob": "extension/package.json",
+      "level": "L1",
+      "why": "supply-chain: the browser extension's dependencies and the Vite build that writes its targets"
+    },
+    {
+      "glob": "extension/pnpm-lock.yaml",
+      "level": "L1",
+      "why": "supply-chain: the browser extension's locked dependencies, which the release bundles"
+    },
+    {
+      "glob": "extension/pnpm-workspace.yaml",
+      "level": "L1",
+      "why": "supply-chain: pnpm's install rules for the browser extension, the build scripts that it allows"
+    },
+    {
       "glob": "buf.yaml",
       "level": "L1",
       "why": "supply-chain: supply chain, the buf workspace and its lint rules"

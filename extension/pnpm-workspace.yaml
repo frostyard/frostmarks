@@ -1,0 +1,4 @@
+# The store stays inside the nsl machine; without this pnpm puts it beside the
+# project, in the host's home directory.
+storeDir: /var/tmp/frostmarks/pnpm-store
+packageImportMethod: copy

@@ -60,6 +60,9 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   ([docs/specs/lodge-app.md](docs/specs/lodge-app.md)).
 - `packaging/`: `app.json`, the systemd units, the `sysusers.d` entry and the
   nFPM config of `frostyard-frostmarks`.
+- `extension/`: the browser extension in TypeScript, built in the nsl machine
+  with `make extension-check` and `make extension-build`
+  ([design/browser-extension.md](docs/design/browser-extension.md)).
 - `web/`: the web UI on lodge: React with `@frostyard/lodge-ui` and
   `@frostyard/lodge-client`, and the Connect client that `protoc-gen-es` writes
   into `web/src/gen/` ([ADR-0008](docs/adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)).
@@ -87,9 +90,9 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
 ## Gates
 
 - **`make ci` is the command to run before a push** (frostyard/core ADR-0083):
-  `verify gen-check race cross corrections-base manifest-check web-check`.
-  `web-check` runs in the nsl machine `lodge` (`NSL_MACHINE`), and CI runs it
-  with `IN_NSL='sh -c'`.
+  `verify gen-check race cross corrections-base manifest-check web-check
+  extension-check`. `web-check` and `extension-check` run in the nsl machine
+  `lodge` (`NSL_MACHINE`), and CI runs them with `IN_NSL='sh -c'`.
 - **Node, pnpm, Biome, TypeScript, Vitest and Vite run only in the nsl
   machine**, never on the host: `make web-check`, `make web-build`,
   `make web-generate`, `make web-fmt`. A change of the proto runs both
