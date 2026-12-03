@@ -12,6 +12,7 @@ export type ServiceErrorCode =
   | "refresh-refused"
   | "session-failed"
   | "not-sure"
+  | "tool"
   | "gateway"
   | "stale"
   | "client-replaced";

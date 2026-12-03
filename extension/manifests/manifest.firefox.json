@@ -3,6 +3,10 @@
   "name": "Frostmarks",
   "version": "0.0.0",
   "description": "Save the current tab to frostmarks, through lodge.",
+  "action": {
+    "default_title": "Save to frostmarks",
+    "default_popup": "popup.html"
+  },
   "permissions": [
     "activeTab",
     "storage",

@@ -427,3 +427,132 @@ describe("the session's connection", () => {
     expect(initializeCalls).toBe(2);
   });
 });
+
+describe("the popup's tools", () => {
+  function toolCall(name: string, result: unknown): (call: RecordedCall) => HttpResponse {
+    return (call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      const rpc = rpcCall(call);
+      if (rpc.method !== "tools/call") return jsonResponse(500, {});
+      const params = rpc.body.params as { name?: string } | undefined;
+      if (params?.name !== name) return jsonResponse(500, {});
+      return jsonResponse(200, mcpResult(2, result));
+    };
+  }
+
+  it("lists every folder under / recursively, with / always in the list", async () => {
+    const { service, http } = await serviceWith((call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      const rpc = rpcCall(call);
+      if (rpc.method !== "tools/call") return jsonResponse(500, {});
+      expect(rpc.body.params).toMatchObject({
+        name: "marks_list_folders",
+        arguments: { folder: "/", recursive: true },
+      });
+      return jsonResponse(
+        200,
+        mcpResult(2, { structuredContent: { folders: [{ path: "/work" }, { path: "/work/deep" }] } }),
+      );
+    });
+
+    expect(await service.listFolders()).toEqual(["/", "/work", "/work/deep"]);
+    expect(http.calls.some((call) => call.url.endsWith("/oauth/token"))).toBe(false);
+  });
+
+  it("sends url, title and folder to marks_create_bookmark and keeps the folder", async () => {
+    const { service, http } = await serviceWith(
+      toolCall("marks_create_bookmark", { structuredContent: { bookmark: { folder: "/work" } } }),
+    );
+
+    expect(await service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" })).toBe("/work");
+    expect(service.current.lastFolder).toBe("/work");
+    const call = http.calls.find((recorded) => rpcCall(recorded).method === "tools/call");
+    expect(call).toBeDefined();
+    expect(rpcCall(call as RecordedCall).body.params).toMatchObject({
+      name: "marks_create_bookmark",
+      arguments: { url: "https://example.com/a", title: "A", folder: "/work" },
+    });
+  });
+
+  it("keeps the last used folder in the local storage area", async () => {
+    const { service, browser, http } = await serviceWith(
+      toolCall("marks_create_bookmark", { structuredContent: { bookmark: { folder: "/work" } } }),
+    );
+    await service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" });
+
+    // A restarted worker reads the folder the popup should start on.
+    const reopened = new ExtensionService({ api: browser, fetch: http.fetch, now: () => 1_000_000 });
+    await reopened.load();
+    expect(reopened.current.lastFolder).toBe("/work");
+  });
+
+  it("maps a failed answer-body read to not-sure and sends the call once", async () => {
+    const { service, http } = await serviceWith((call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      if (rpcCall(call).method !== "tools/call") return jsonResponse(500, {});
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: async () => {
+          throw new Error("connection reset while reading the body");
+        },
+      };
+    });
+
+    await expect(
+      service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" }),
+    ).rejects.toMatchObject({ code: "not-sure" });
+    // One write, never a replay, and no state written from the lost answer.
+    expect(http.calls.filter((call) => rpcCall(call).method === "tools/call")).toHaveLength(1);
+    expect(service.current.lastFolder).toBeUndefined();
+    expect(service.current.origin).toBe(ORIGIN);
+    expect(service.current.tokens?.access).toBe("access-1");
+  });
+
+  it("discards a lost answer body after Sign out instead of reporting it", async () => {
+    let finish: (error: Error) => void = () => undefined;
+    let started: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { service, http } = await serviceWith((call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      if (rpcCall(call).method !== "tools/call") return jsonResponse(500, {});
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: () => {
+          started();
+          return new Promise<string>((_resolve, reject) => {
+            finish = reject;
+          });
+        },
+      };
+    });
+
+    const saving = service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" });
+    await reading;
+    await service.signOut();
+    finish(new Error("connection reset while reading the body"));
+
+    await expect(saving).rejects.toMatchObject({ code: "stale" });
+    expect(http.calls.filter((call) => rpcCall(call).method === "tools/call")).toHaveLength(1);
+    expect(service.current.tokens).toBeUndefined();
+  });
+
+  it("reports the app's already_exists text from a failed tool call", async () => {
+    const text = "the URL https://example.com/a is already bookmarked in /work";
+    const { service } = await serviceWith(
+      toolCall("marks_create_bookmark", { content: [{ type: "text", text }], isError: true }),
+    );
+
+    await expect(
+      service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" }),
+    ).rejects.toMatchObject({ code: "tool", message: text });
+    expect(service.current.lastFolder).toBeUndefined();
+  });
+});

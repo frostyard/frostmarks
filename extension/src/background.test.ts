@@ -121,4 +121,33 @@ describe("the options page's message path", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("refuses a save with no folder before any call", async () => {
+    const browser = new FakeBrowser();
+    await browser.storage["local"].set({ [STORAGE_KEY]: serviceState() });
+    const http = fakeFetch(() => jsonResponse(500, {}));
+    (globalThis as { browser?: BrowserApi }).browser = browser;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = ((url: string, init?: RequestInit) => http.fetch(url, init)) as typeof fetch;
+    vi.resetModules();
+    try {
+      await import("./background");
+      const listener = browser.listeners[0] as (
+        message: unknown,
+        sender: unknown,
+        send: (reply: unknown) => void,
+      ) => boolean;
+      const send = (message: unknown): Promise<Reply> =>
+        new Promise((resolve) => {
+          listener(message, {}, (reply) => resolve(reply as Reply));
+        });
+
+      const refused = await send({ op: "saveBookmark", url: "https://example.com/a", title: "A", folder: "" });
+      expect(refused).toMatchObject({ ok: false, code: "message", message: "no bookmark" });
+      // A refused save reaches no gateway call and no socket.
+      expect(http.calls).toHaveLength(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

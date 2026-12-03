@@ -39,4 +39,6 @@ for (const target of ["firefox", "chromium"]) {
   await writeFile(resolve(outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   await cp(resolve(root, "src/options.html"), resolve(outDir, "options.html"));
   await bundle("src/options.ts", "options.js", outDir);
+  await cp(resolve(root, "src/popup.html"), resolve(outDir, "popup.html"));
+  await bundle("src/popup.ts", "popup.js", outDir);
 }

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension/popup",
+  "correction": "The popup parses a background answer once and renders the typed list: a second parse of a typed folder reply collapses the picker to /. Save and the picker stay off until a folder list renders, the background refuses an empty folder, and a failed list or reload fails closed with the background's own text while a failed reload keeps the save's own error",
+  "evidence": "frostyard/frostmarks branch feat/extension-save-popup, review round 1 of head 68a4e53, findings B1 and B2",
+  "promoted_to": "extension/src/popup.test.ts"
+}

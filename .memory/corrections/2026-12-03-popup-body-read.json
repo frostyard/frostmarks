@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension/service",
+  "correction": "A gateway answer whose body read fails is an uncertain send: map the rejection to the existing not-sure path, keep the permission and epoch checks, and never replay the call, because lodge may have run it",
+  "evidence": "frostyard/frostmarks branch feat/extension-save-popup, review round 1 of head 68a4e53, post-send body-read item",
+  "promoted_to": "extension/src/mcp.test.ts"
+}
