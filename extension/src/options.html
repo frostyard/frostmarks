@@ -5,23 +5,64 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Frostmarks extension</title>
     <style>
-      :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
-      body { margin: 0 auto; max-width: 34rem; padding: 2rem 1rem; }
-      label { display: block; font-weight: 600; }
-      input { box-sizing: border-box; font: inherit; padding: 0.4rem; width: 100%; }
-      .row { display: flex; gap: 0.5rem; margin-top: 1rem; }
-      #status { margin-top: 1.5rem; }
+      :root {
+        color-scheme: light dark;
+        font: 15px/1.5 system-ui, sans-serif;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 34rem;
+        padding: 2rem 1rem;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.25rem;
+      }
+      input {
+        box-sizing: border-box;
+        font: inherit;
+        padding: 0.4rem;
+        width: 100%;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 1rem;
+      }
+      [hidden] {
+        display: none;
+      }
+      #status {
+        margin-top: 1.5rem;
+        font-size: 1.1rem;
+        font-weight: 600;
+      }
+      #detail,
+      #permission-note {
+        margin: 0.25rem 0 0;
+      }
+      #permission-note {
+        color: GrayText;
+        font-size: 0.9rem;
+      }
     </style>
   </head>
   <body>
     <h1>Frostmarks</h1>
     <label for="address">lodge's address</label>
     <input id="address" type="url" placeholder="https://lodge.example.com" autocomplete="off" spellcheck="false" />
+    <p id="permission-note"></p>
     <div class="row">
-      <button id="connect" type="button">Connect</button>
-      <button id="sign-out" type="button">Sign out</button>
+      <button id="connect" type="button" hidden>Connect</button>
+      <button id="open-approval" type="button" hidden>Open approval page</button>
+      <button id="ask-again" type="button" hidden>Ask again</button>
+      <button id="check-again" type="button" hidden>Check again</button>
+      <button id="sign-out" type="button" hidden>Sign out</button>
     </div>
     <p id="status" role="status"></p>
+    <p id="detail"></p>
     <script src="options.js"></script>
   </body>
 </html>

@@ -1,38 +1,72 @@
 import { browserApi } from "./browser";
-import { requestHostPermission } from "./permission";
-import { isRecord } from "./state";
+import { optionsView } from "./options-state";
+import { type ExtensionState, isRecord } from "./state";
 
-// The options page runs setup through the background. P2-S1's later slice
-// adds the access request and every planned user state.
+// The options page runs setup through the background and shows the design's
+// states. It never polls: Check again reads the tool list once.
 const api = browserApi();
 
-function byId<T extends HTMLElement>(id: string): T {
+function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
   if (!found) throw new Error(`the options page has no #${id}`);
   return found as T;
 }
 
-const address = byId<HTMLInputElement>("address");
-const connect = byId<HTMLButtonElement>("connect");
-const signOut = byId<HTMLButtonElement>("sign-out");
-const status = byId("status");
+const address = element<HTMLInputElement>("address");
+const connect = element<HTMLButtonElement>("connect");
+const signOut = element<HTMLButtonElement>("sign-out");
+const openApproval = element<HTMLButtonElement>("open-approval");
+const askAgain = element<HTMLButtonElement>("ask-again");
+const checkAgain = element<HTMLButtonElement>("check-again");
+const status = element("status");
+const detail = element("detail");
+const permissionNote = element("permission-note");
 
 interface Reply {
   ok?: boolean;
+  code?: string;
   message?: string;
-  state?: { origin?: string; tools?: string[] };
+  step?: string;
+  state?: ExtensionState;
   permission?: boolean;
+  granted?: boolean;
+  revoked?: boolean;
+  revokeFailed?: boolean;
 }
+
+let revokeFailed = false;
 
 async function send(op: string, extra: Record<string, unknown> = {}): Promise<Reply> {
   const reply: unknown = await api.runtime.sendMessage({ op, ...extra });
   return isRecord(reply) ? (reply as Reply) : { ok: false, message: "no answer" };
 }
 
+function showButton(button: HTMLButtonElement, visible: boolean): void {
+  button.hidden = !visible;
+}
+
 function render(reply: Reply): void {
-  if (!reply.ok) status.textContent = reply.message ?? "Something went wrong";
-  else if (!reply.permission) status.textContent = "Needs permission for lodge";
-  else status.textContent = reply.state?.tools?.length ? "Ready" : "Not set up yet";
+  if (!reply.ok) {
+    status.textContent = reply.message ?? "Something went wrong";
+    detail.textContent = "";
+    for (const button of [openApproval, askAgain, checkAgain, signOut]) showButton(button, false);
+    return;
+  }
+  const state = reply.state ?? { version: 1 };
+  const view = optionsView({
+    state,
+    now: Date.now(),
+    permission: reply.permission ?? false,
+    revokeFailed,
+  });
+  status.textContent = view.title;
+  detail.textContent = view.detail ?? "";
+  permissionNote.textContent = state.origin ? `Host permission asked for: ${state.origin}` : "";
+  showButton(connect, view.actions.connect);
+  showButton(openApproval, view.actions.openApproval);
+  showButton(askAgain, view.actions.askAgain);
+  showButton(checkAgain, view.actions.checkAgain);
+  showButton(signOut, view.actions.signOut);
 }
 
 async function refresh(): Promise<void> {
@@ -41,36 +75,64 @@ async function refresh(): Promise<void> {
   render(reply);
 }
 
-connect.addEventListener("click", () => {
-  // The permission call must happen synchronously inside this user action:
-  // Firefox opens its prompt only in that window.
-  let permission: ReturnType<typeof requestHostPermission>;
+async function run(action: () => Promise<void>): Promise<void> {
   try {
-    permission = requestHostPermission(api, address.value);
-  } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
-    return;
+    await action();
+  } finally {
+    await refresh();
   }
-  void (async () => {
-    connect.disabled = true;
-    try {
-      const set = await send("setAddress", { address: address.value });
-      if (!set.ok || !(await permission.granted)) {
-        render(set.ok ? { ...set, permission: false } : set);
-        return;
-      }
-      render(await send("connect"));
-    } finally {
-      connect.disabled = false;
+}
+
+connect.addEventListener("click", () => {
+  void run(async () => {
+    const set = await send("setAddress", { address: address.value });
+    if (!set.ok) {
+      render(set);
+      return;
     }
-  })();
+    const permission = await send("requestPermission");
+    if (!permission.granted) {
+      render({ ...permission, ok: true, state: set.state });
+      return;
+    }
+    const connected = await send("connect");
+    if (!connected.ok) {
+      render(connected);
+      return;
+    }
+    if (connected.step === "access") {
+      const request = await send("requestAccess");
+      if (!request.ok) render(request);
+    }
+  });
+});
+
+askAgain.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("requestAccess");
+    if (!reply.ok) render(reply);
+  });
+});
+
+openApproval.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("openApproval");
+    if (!reply.ok) render(reply);
+  });
+});
+
+checkAgain.addEventListener("click", () => {
+  void run(async () => {
+    const reply = await send("checkTools");
+    if (!reply.ok) render(reply);
+  });
 });
 
 signOut.addEventListener("click", () => {
-  void (async () => {
+  void run(async () => {
     const reply = await send("signOut");
-    status.textContent = reply.ok ? "Signed out here" : (reply.message ?? "Something went wrong");
-  })();
+    revokeFailed = reply.revokeFailed ?? false;
+  });
 });
 
 void refresh();

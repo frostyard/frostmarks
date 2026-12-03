@@ -3,6 +3,7 @@ import type { BrowserApi } from "./browser";
 import { randomToken, s256 } from "./crypto";
 import { ServiceError } from "./errors";
 import {
+  type AccessRequest,
   type Client,
   type ExtensionState,
   emptyState,
@@ -54,6 +55,36 @@ function errorCode(body: string): string | undefined {
   return undefined;
 }
 
+function mcpError(body: unknown): boolean {
+  return isRecord(body) && isRecord(body.error);
+}
+
+function mcpMessage(body: unknown): string | undefined {
+  if (!isRecord(body)) return undefined;
+  const error = body.error;
+  if (isRecord(error) && typeof error.message === "string") return error.message;
+  return undefined;
+}
+
+function mcpResult(body: unknown): unknown {
+  if (!isRecord(body)) return undefined;
+  return body.result;
+}
+
+function structuredContent(result: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(result)) return undefined;
+  const structured = result.structuredContent;
+  return isRecord(structured) ? structured : undefined;
+}
+
+function toolNames(result: unknown): string[] {
+  if (!isRecord(result) || !Array.isArray(result.tools)) return [];
+  return result.tools
+    .map((tool) => (isRecord(tool) && typeof tool.name === "string" ? tool.name : undefined))
+    .filter((name): name is string => name !== undefined)
+    .sort();
+}
+
 // ExtensionService owns the persisted setup state and is the only part that
 // talks to lodge. One instance runs in the background; a refresh is
 // serialized on it, and the MCP session is kept in memory.
@@ -69,6 +100,9 @@ export class ExtensionService {
   // epoch changes when the address or the sign-in changes. An operation that
   // finishes later must not write a client or tokens into the new connection.
   private epoch = 0;
+  // The MCP session id is kept in memory only (design/browser-extension.md).
+  private sessionId: string | undefined;
+  private initializing: Promise<void> | null = null;
 
   constructor(options: ServiceOptions) {
     this.api = options.api;
@@ -353,6 +387,162 @@ export class ExtensionService {
     this.state.tools = undefined;
     await this.persist();
     return { revokeFailed };
+  }
+
+  // initialize opens a Streamable HTTP MCP session on /gateway/mcp and sends
+  // the initialized notification. A new worker starts with no session.
+  initialize(): Promise<void> {
+    if (this.sessionId) return Promise.resolve();
+    if (this.initializing) return this.initializing;
+    const running = this.doInitialize().finally(() => {
+      this.initializing = null;
+    });
+    this.initializing = running;
+    return running;
+  }
+
+  private async doInitialize(): Promise<void> {
+    this.sessionId = undefined;
+    const opened = await this.mcpPost({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "frostmarks-extension", version: "0.0.0" },
+      },
+    });
+    if (opened.status !== 200 || mcpError(opened.body)) {
+      throw new ServiceError(
+        "session-failed",
+        mcpMessage(opened.body) ?? `initialize answered ${opened.status}`,
+        opened.status,
+      );
+    }
+    if (!this.sessionId) throw new ServiceError("session-failed", "initialize answered no Mcp-Session-Id");
+    const notified = await this.mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" });
+    if (notified.status >= 400) {
+      throw new ServiceError("session-failed", `initialized answered ${notified.status}`, notified.status);
+    }
+  }
+
+  // listTools reads the tools the principal's grant holds. It decides Ready,
+  // Waiting, Read only and Write only, and never polls: the page asks.
+  async listTools(): Promise<string[]> {
+    const result = await this.mcpRpc("tools/list", {});
+    const tools = toolNames(result);
+    this.state.tools = tools;
+    await this.persist();
+    return tools;
+  }
+
+  checkTools(): Promise<string[]> {
+    return this.listTools();
+  }
+
+  // requestAccess asks for marks:read and marks:write on /, keeps the consent
+  // link and its expiry, and opens the link in a tab. It never fetches the
+  // consent page, and it does not list the tools: no polling.
+  async requestAccess(): Promise<AccessRequest> {
+    const result = await this.mcpRpc("tools/call", {
+      name: "request_access",
+      arguments: {
+        app: "marks",
+        items: [
+          { cap: "marks:read", sel: { folder: "/" } },
+          { cap: "marks:write", sel: { folder: "/" } },
+        ],
+      },
+    });
+    const structured = structuredContent(result);
+    const url = typeof structured?.url === "string" ? structured.url : undefined;
+    const id = typeof structured?.request === "string" ? structured.request : undefined;
+    if (!url || !id) throw new ServiceError("gateway", "request_access answered no consent link");
+    const rawExpires = typeof structured?.expires === "string" ? Date.parse(structured.expires) : Number.NaN;
+    const request: AccessRequest = {
+      url,
+      request: id,
+      expires: Number.isFinite(rawExpires) ? rawExpires : this.now() + 24 * 60 * 60 * 1000,
+    };
+    this.state.request = request;
+    this.state.tools = undefined;
+    await this.persist();
+    await this.api.tabs.create({ url });
+    return request;
+  }
+
+  // openApproval reuses the stored consent link and makes no new request.
+  async openApproval(): Promise<boolean> {
+    const request = this.state.request;
+    if (!request) return false;
+    await this.api.tabs.create({ url: request.url });
+    return true;
+  }
+
+  private async mcpRpc(method: string, params: unknown, allowRetry = true): Promise<unknown> {
+    await this.initialize();
+    const reply = await this.mcpPost({ jsonrpc: "2.0", id: 2, method, params });
+    if (reply.status === 401 && allowRetry) {
+      await this.refresh();
+      return this.mcpRpc(method, params, false);
+    }
+    if (reply.status === 401) {
+      await this.clearTokens();
+      throw new ServiceError("signin-required", "Sign in again", reply.status);
+    }
+    if (reply.status === 404 && allowRetry) {
+      // The session ended: open a new one and send the call once more. lodge
+      // refused it before the app saw it.
+      this.sessionId = undefined;
+      await this.initialize();
+      return this.mcpRpc(method, params, false);
+    }
+    if (reply.status !== 200 || mcpError(reply.body)) {
+      throw new ServiceError("gateway", mcpMessage(reply.body) ?? `the gateway answered ${reply.status}`, reply.status);
+    }
+    return mcpResult(reply.body);
+  }
+
+  // callTool calls one tool on the gateway. A connection that fails after the
+  // request was sent is not retried, because the app may have run it.
+  async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    return this.mcpRpc("tools/call", { name, arguments: args });
+  }
+
+  private async mcpPost(message: unknown): Promise<{ status: number; body: unknown }> {
+    if (!this.state.origin) throw new ServiceError("address", "Set lodge's address first");
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${await this.accessToken()}`,
+    };
+    if (this.sessionId) headers["Mcp-Session-Id"] = this.sessionId;
+    let response: HttpResponse;
+    try {
+      response = await this.fetch(`${this.state.origin}/gateway/mcp`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(message),
+      });
+    } catch (error) {
+      // Not sure whether lodge ran it: never send it twice.
+      throw new ServiceError("not-sure", error instanceof Error ? error.message : String(error));
+    }
+    const session = response.headers.get("Mcp-Session-Id");
+    if (session) this.sessionId = session;
+    const text = await response.text();
+    if (!text.trim()) return { status: response.status, body: undefined };
+    const contentType = response.headers.get("Content-Type") ?? "";
+    if (contentType.includes("text/event-stream")) {
+      const lines = text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim());
+      const last = lines.at(-1);
+      return { status: response.status, body: last ? JSON.parse(last) : undefined };
+    }
+    return { status: response.status, body: JSON.parse(text) };
   }
 
   private async clearTokens(): Promise<void> {
