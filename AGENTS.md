@@ -180,6 +180,13 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   from `svu next`, and pushes an annotated tag. svu reads only `vX.Y.Z` tags
   (`.svu.yml`), so the first release is `v0.1.0`.
 - The series is `vX.Y.Z`, from semver on the changes since the last tag.
+- `.github/workflows/amo-validate.yml` validates 1 commit's Firefox archive at
+  Mozilla without releasing it: a manual run on `main` with a commit SHA, whose
+  first job holds no secret and refuses a SHA that is not an ancestor of
+  `origin/main`, and whose second job holds the AMO secrets, checks out no code,
+  verifies the archive and its sidecar, and calls API v5 Upload Create and
+  Upload Detail with a fresh JWT per request. It creates no version and signs
+  nothing.
 - A `vX.Y.Z` tag runs `.github/workflows/release.yml`: `make web-build`, then
   `make deb`, which stages the tree (`internal/cmd/stage`), builds
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`

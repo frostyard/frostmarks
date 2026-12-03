@@ -1,0 +1,365 @@
+package workflowcheck
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// amoSecretMark is the text that marks a job as 1 of the AMO secrets' readers.
+const amoSecretMark = "secrets.AMO_JWT_"
+
+func jobs(t *testing.T, workflow string) map[string]*yaml.Node {
+	t.Helper()
+	root, ok := workflows(t)[workflow]
+	if !ok {
+		t.Fatalf("no .github/workflows/%s", workflow)
+	}
+	node := get(root, "jobs")
+	if node == nil {
+		t.Fatalf("%s has no jobs", workflow)
+	}
+	out := map[string]*yaml.Node{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		out[node.Content[i].Value] = node.Content[i+1]
+	}
+	return out
+}
+
+// readsAMOSecret reports whether 1 job's subtree holds an AMO secret expression.
+
+func stepByName(t *testing.T, job *yaml.Node, name string) *yaml.Node {
+	t.Helper()
+	steps := get(job, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		t.Fatalf("the job has no steps")
+	}
+	for _, step := range steps.Content {
+		if got := get(step, "name"); got != nil && got.Value == name {
+			return step
+		}
+	}
+	t.Fatalf("the job has no step %q", name)
+	return nil
+}
+
+// runOf returns 1 step's run script.
+
+func runOf(t *testing.T, step *yaml.Node) string {
+	t.Helper()
+	run := get(step, "run")
+	if run == nil {
+		t.Fatal("the step runs no script")
+	}
+	return run.Value
+}
+
+// heredoc returns the body of 1 heredoc in a script, from the line that opens
+// it with marker to the line that holds marker alone.
+
+func heredoc(t *testing.T, script, marker string) string {
+	t.Helper()
+	lines := strings.Split(script, "\n")
+	open := -1
+	for i, line := range lines {
+		if strings.Contains(line, "<<"+"'"+marker+"'") {
+			open = i
+			break
+		}
+	}
+	if open < 0 {
+		t.Fatalf("the script opens no %s heredoc", marker)
+	}
+	for i := open + 1; i < len(lines); i++ {
+		if lines[i] == marker {
+			return strings.Join(lines[open+1:i], "\n") + "\n"
+		}
+	}
+	t.Fatalf("the script's %s heredoc never closes", marker)
+	return ""
+}
+
+// decodeSegment returns 1 JWT segment's bytes.
+
+func readsAMOSecret(job *yaml.Node) bool {
+	found := false
+	walk(job, func(m *yaml.Node) {
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if strings.Contains(m.Content[i+1].Value, amoSecretMark) {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
+// checkoutSteps returns the action references of 1 job's checkouts.
+
+func checkoutSteps(job *yaml.Node) []string {
+	var out []string
+	walk(job, func(m *yaml.Node) {
+		if ref := get(m, "uses"); ref != nil && strings.HasPrefix(ref.Value, "actions/checkout@") {
+			out = append(out, ref.Value)
+		}
+	})
+	return out
+}
+
+// runScripts returns the run scripts of 1 job.
+
+func runScripts(job *yaml.Node) []string {
+	var out []string
+	walk(job, func(m *yaml.Node) {
+		if run := get(m, "run"); run != nil {
+			out = append(out, run.Value)
+		}
+	})
+	return out
+}
+
+// TestAMOSecretsHaveOneReaderEach checks where the AMO secrets are read: the
+// validation's 1 secret-holding job. It checks out no code, so no repository
+// code runs with the key in reach, and it times out.
+
+func decodeSegment(t *testing.T, segment string) []byte {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(segment)
+	if err != nil {
+		t.Fatalf("decode the segment %q: %v", segment, err)
+	}
+	return raw
+}
+
+// TestAMORequestsCarryAFreshJWT checks the validation's requests: each 1 is
+// authorized by an HS256 JWT with the issuer, a unique jti, iat and a short exp,
+// minted for that request, and no request uses Basic auth.
+
+func TestAMOSecretsHaveOneReaderEach(t *testing.T) {
+	var readers []string
+	for name := range workflows(t) {
+		for jobName, job := range jobs(t, name) {
+			if !readsAMOSecret(job) {
+				continue
+			}
+			readers = append(readers, name+"/"+jobName)
+			if got := checkoutSteps(job); len(got) > 0 {
+				t.Errorf("%s/%s reads an AMO secret and checks out code: %v", name, jobName, got)
+			}
+			if get(job, "timeout-minutes") == nil {
+				t.Errorf("%s/%s reads an AMO secret and has no timeout", name, jobName)
+			}
+		}
+	}
+	slices.Sort(readers)
+	want := []string{"amo-validate.yml/validate"}
+	if !slices.Equal(readers, want) {
+		t.Errorf("the AMO secrets' readers are %v, want %v", readers, want)
+	}
+}
+
+// TestReleaseSigningPrecedesPackaging checks the release's order: the build job
+// holds no secret and compiles the unsigned extension, the signing job sends it
+// and times out, and the package is built only after the signed archive came
+// back.
+
+func TestValidationBuildRefusesSHAOutsideMain(t *testing.T) {
+	build := jobs(t, "amo-validate.yml")["build"]
+	if build == nil {
+		t.Fatal("amo-validate.yml has no job build")
+	}
+	if readsAMOSecret(build) {
+		t.Error("the validation's build job reads an AMO secret")
+	}
+	condition := get(build, "if")
+	if condition == nil || !strings.Contains(condition.Value, "refs/heads/main") {
+		t.Error("the validation's build job runs off main")
+	}
+	scripts := runScripts(build)
+	if !scriptHolds(scripts, "git merge-base --is-ancestor") || !scriptHolds(scripts, "origin/main") || !scriptHolds(scripts, "exit 1") {
+		t.Error("the validation's build job does not refuse a SHA outside origin/main")
+	}
+	if got := checkoutSteps(build); len(got) != 1 {
+		t.Errorf("the validation's build job checks out %d times, want 1", len(got))
+	}
+}
+
+// TestExtensionLintIsInCIPR checks the pull request's extension lint: make ci
+// runs the web-ext lint of the unsigned build, --self-hosted.
+
+func TestAMORequestsCarryAFreshJWT(t *testing.T) {
+	validate := jobs(t, "amo-validate.yml")["validate"]
+	if validate == nil {
+		t.Fatal("amo-validate.yml has no job validate")
+	}
+	script := heredoc(t, runOf(t, stepByName(t, validate, "Write the token minter")), "JWT")
+	minter := filepath.Join(t.TempDir(), "amo-jwt.py")
+	if err := os.WriteFile(minter, []byte(script), 0o600); err != nil {
+		t.Fatalf("write the minter: %v", err)
+	}
+	const issuer, secret = "dummy-issuer", "dummy-secret"
+	mint := func() map[string]any {
+		t.Helper()
+		cmd := exec.Command("python3", minter)
+		cmd.Env = append(os.Environ(), "AMO_JWT_ISSUER="+issuer, "AMO_JWT_SECRET="+secret)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("run the minter: %v", err)
+		}
+		parts := strings.Split(strings.TrimSpace(string(out)), ".")
+		if len(parts) != 3 {
+			t.Fatalf("the minter returns %d segments", len(parts))
+		}
+		header := map[string]any{}
+		if err := json.Unmarshal(decodeSegment(t, parts[0]), &header); err != nil {
+			t.Fatalf("read the header: %v", err)
+		}
+		if header["alg"] != "HS256" {
+			t.Errorf("the header names %v, want HS256", header["alg"])
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(parts[0] + "." + parts[1]))
+		want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+		if parts[2] != want {
+			t.Error("the signature is not the HS256 of the first 2 segments")
+		}
+		claims := map[string]any{}
+		if err := json.Unmarshal(decodeSegment(t, parts[1]), &claims); err != nil {
+			t.Fatalf("read the claims: %v", err)
+		}
+		return claims
+	}
+	first, second := mint(), mint()
+	if first["iss"] != issuer {
+		t.Errorf("the issuer is %v, want %q", first["iss"], issuer)
+	}
+	if first["jti"] == second["jti"] {
+		t.Error("2 requests carry the same jti, and each request needs a new 1")
+	}
+	if got := len(first["jti"].(string)); got != 32 {
+		t.Errorf("the jti is %d characters, want a 32-character uuid", got)
+	}
+	iat, exp := first["iat"].(float64), first["exp"].(float64)
+	if exp <= iat || exp-iat > 300 {
+		t.Errorf("the token's exp is %v and its iat %v, want a short life", exp, iat)
+	}
+
+	// Each request mints its own token, in its own curl command.
+	upload := runOf(t, stepByName(t, validate, "Upload it for validation, then wait for the result"))
+	requests := 0
+	for _, line := range strings.Split(upload, "\n") {
+		if !strings.Contains(line, "curl ") && !strings.Contains(line, "curl -") {
+			continue
+		}
+		requests++
+		if !strings.Contains(line, `Authorization: JWT $(token)`) {
+			t.Errorf("a request is not authorized by a fresh JWT: %s", strings.TrimSpace(line))
+		}
+	}
+	if requests < 2 {
+		t.Fatalf("the validation sends %d requests, want Upload Create and Upload Detail", requests)
+	}
+	for _, banned := range []string{" -u ", "--user", "Basic "} {
+		for _, script := range runScripts(validate) {
+			if strings.Contains(script, banned) {
+				t.Errorf("the validation's scripts hold %q, and Mozilla's API refuses Basic auth", banned)
+			}
+		}
+	}
+}
+
+// TestAMOSidecarIsVerifiedBeforeTheSecret checks the sidecar the build job
+// uploads against the archive, on its own terms: 1 line, the expected file
+// name, a 64-character lower-case digest, and a digest that the archive itself
+// has. The digest leaves the step as an output only.
+
+func TestAMOSidecarIsVerifiedBeforeTheSecret(t *testing.T) {
+	validate := jobs(t, "amo-validate.yml")["validate"]
+	script := runOf(t, stepByName(t, validate, "Verify the archive and its sidecar"))
+	if strings.Contains(script, "GITHUB_ENV") {
+		t.Error("the verification writes to GITHUB_ENV, and only a step output may carry the digest")
+	}
+	name := "frostmarks-firefox.zip"
+	archive := []byte("the archive's bytes")
+	sum := sha256.Sum256(archive)
+	digest := hex.EncodeToString(sum[:])
+	cases := []struct {
+		// name names the input.
+		name string
+		// sidecar is the sidecar's text, or "" for no sidecar.
+		sidecar string
+		// ok is whether the check must pass.
+		ok bool
+	}{
+		{name: "the digest and its 1 name", sidecar: digest + "  " + name + "\n", ok: true},
+		{name: "a missing sidecar", sidecar: "", ok: false},
+		{name: "another name", sidecar: digest + "  other.zip\n", ok: false},
+		{name: "an upper-case digest", sidecar: strings.ToUpper(digest) + "  " + name + "\n", ok: false},
+		{name: "a short digest", sidecar: "abc  " + name + "\n", ok: false},
+		{name: "2 lines", sidecar: digest + "  " + name + "\n" + digest + "  " + name + "\n", ok: false},
+		{name: "another digest", sidecar: strings.Repeat("0", 64) + "  " + name + "\n", ok: false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dist := filepath.Join(dir, "dist")
+			if err := os.MkdirAll(dist, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dist, name), archive, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if test.sidecar != "" {
+				if err := os.WriteFile(filepath.Join(dist, name+".sha256"), []byte(test.sidecar), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			output := filepath.Join(dir, "output")
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+output)
+			err := cmd.Run()
+			if test.ok {
+				if err != nil {
+					t.Fatalf("the good input fails: %v", err)
+				}
+				got, err := os.ReadFile(output)
+				if err != nil {
+					t.Fatalf("read the step output: %v", err)
+				}
+				if strings.TrimSpace(string(got)) != "digest="+digest {
+					t.Errorf("the step output is %q, want the archive's digest only", got)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("the check passes, and it must refuse")
+			}
+			if got, _ := os.ReadFile(output); len(got) > 0 {
+				t.Errorf("a refused input still wrote the output %q", got)
+			}
+		})
+	}
+}
+
+// TestAMOSecretIsReadInOneStep checks where the AMO key is read: 1 step of the
+// validation, and 1 step of the release's signing job, which maps Mozilla's 2
+// secret names to the names web-ext reads.
+
+func scriptHolds(scripts []string, want string) bool {
+	for _, script := range scripts {
+		if strings.Contains(script, want) {
+			return true
+		}
+	}
+	return false
+}

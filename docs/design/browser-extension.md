@@ -194,7 +194,10 @@ tab or a restarted worker resumes at the first step not done.
   and it publishes nothing.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
-  uploads it to Mozilla for validation only, before a release is tagged.
+  (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to
+  Mozilla for validation only, before a release is tagged: its first job holds
+  no secret and refuses a SHA outside `main`, and its second job holds the key,
+  checks out no code, and creates no version.
 - The same workflow run passes the signed `.xpi` and the `.zip` to
   `make deb`. That puts them, with `extension/files.json` (each file's
   name, size, SHA-256 and `signed`), under the web build's `extension/`.

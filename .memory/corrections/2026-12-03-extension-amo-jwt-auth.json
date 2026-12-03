@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "amo-validate.yml",
+  "correction": "Mozilla's add-ons API v5 refuses Basic auth: Upload Create and Upload Detail each need an Authorization: JWT header signed HS256 with the issuer, a unique jti, iat and a short exp, minted fresh for that request.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 1",
+  "promoted_to": "internal/workflowcheck/release_signing_test.go"
+}
