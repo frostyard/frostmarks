@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A client check keeps the client and the original sign-in failure for a 401 JSON invalid_grant, a 401 non-JSON answer and a 400 JSON invalid_client; only an exact 401 JSON invalid_client replaces it. A no-code redirect runs the check with exactly the failed attempt's client ID.",
+  "evidence": "round 3 evidence review on ticket d1203-16, client-check, 2026-12-03",
+  "promoted_to": "extension/src/client-check.test.ts"
+}

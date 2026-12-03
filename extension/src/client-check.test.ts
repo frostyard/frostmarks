@@ -86,6 +86,75 @@ describe("the client check after a closed sign-in", () => {
     expect(service.current.client?.id).toBe("old-client");
   });
 
+  it("a 401 JSON invalid_grant keeps the client and the original failure", async () => {
+    let registers = 0;
+    const { browser, service } = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        registers += 1;
+        return jsonResponse(201, { client_id: "replacement" });
+      }
+      if (bodyOf(call).includes("frostmarks-client-check")) return jsonResponse(401, { error: "invalid_grant" });
+      return jsonResponse(404, {});
+    });
+    closed(browser);
+
+    await expect(service.connect()).rejects.toMatchObject({ code: "signin-cancelled" });
+    expect(service.current.client?.id).toBe("old-client");
+    expect(registers).toBe(0);
+  });
+
+  it("a 401 non-JSON keeps the client and the original failure", async () => {
+    let registers = 0;
+    const { browser, service } = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        registers += 1;
+        return jsonResponse(201, { client_id: "replacement" });
+      }
+      if (bodyOf(call).includes("frostmarks-client-check")) return textResponse(401, "not json");
+      return jsonResponse(404, {});
+    });
+    closed(browser);
+
+    await expect(service.connect()).rejects.toMatchObject({ code: "signin-cancelled" });
+    expect(service.current.client?.id).toBe("old-client");
+    expect(registers).toBe(0);
+  });
+
+  it("a 400 JSON invalid_client keeps the client and the original failure", async () => {
+    let registers = 0;
+    const { browser, service } = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        registers += 1;
+        return jsonResponse(201, { client_id: "replacement" });
+      }
+      if (bodyOf(call).includes("frostmarks-client-check")) return jsonResponse(400, { error: "invalid_client" });
+      return jsonResponse(404, {});
+    });
+    closed(browser);
+
+    await expect(service.connect()).rejects.toMatchObject({ code: "signin-cancelled" });
+    expect(service.current.client?.id).toBe("old-client");
+    expect(registers).toBe(0);
+  });
+
+  it("a no-code redirect runs the check with the failed client's id", async () => {
+    let checks = 0;
+    let postedClient = "";
+    const { browser, service } = await serviceWith((call) => {
+      if (bodyOf(call).includes("frostmarks-client-check")) {
+        checks += 1;
+        postedClient = new URLSearchParams(bodyOf(call)).get("client_id") ?? "";
+        return jsonResponse(400, { error: "invalid_grant" });
+      }
+      return jsonResponse(404, {});
+    });
+    browser.authFlow = async (url: string) => `${REDIRECT}?state=${new URL(url).searchParams.get("state") ?? ""}`;
+
+    await expect(service.connect()).rejects.toMatchObject({ code: "signin-cancelled" });
+    expect(checks).toBe(1);
+    expect(postedClient).toBe("old-client");
+  });
+
   it("the client check sends no token of the user's", async () => {
     const { browser, service, http } = await serviceWith((call) => {
       if (bodyOf(call).includes("frostmarks-client-check")) return jsonResponse(400, { error: "invalid_grant" });
