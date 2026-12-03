@@ -27,6 +27,7 @@ nav:
   - Home: index.md
   - Get started:
       - Install: getting-started/install.md
+      - Install the browser extension: getting-started/extension.md
   - Guides:
       - Use marksctl: guides/marksctl.md
       - Import your bookmarks: guides/import.md

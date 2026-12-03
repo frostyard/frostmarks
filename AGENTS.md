@@ -91,8 +91,10 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
 
 - **`make ci` is the command to run before a push** (frostyard/core ADR-0083):
   `verify gen-check race cross corrections-base manifest-check web-check
-  extension-check`. `web-check` and `extension-check` run in the nsl machine
-  `lodge` (`NSL_MACHINE`), and CI runs them with `IN_NSL='sh -c'`.
+  extension-check extension-lint`. `web-check`, `extension-check` and
+  `extension-lint` run in the nsl machine `lodge` (`NSL_MACHINE`), and CI runs
+  them with `IN_NSL='sh -c'`. `extension-lint` builds the unsigned Firefox
+  extension and lints it with `web-ext lint --self-hosted`, with no secret.
 - **Node, pnpm, Biome, TypeScript, Vitest and Vite run only in the nsl
   machine**, never on the host: `make web-check`, `make web-build`,
   `make web-generate`, `make web-fmt`. A change of the proto runs both
@@ -178,11 +180,25 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   from `svu next`, and pushes an annotated tag. svu reads only `vX.Y.Z` tags
   (`.svu.yml`), so the first release is `v0.1.0`.
 - The series is `vX.Y.Z`, from semver on the changes since the last tag.
-- A `vX.Y.Z` tag runs `.github/workflows/release.yml`: `make web-build`, then
-  `make deb`, which stages the tree (`internal/cmd/stage`), builds
+- A `vX.Y.Z` tag runs `.github/workflows/release.yml`, in this order: a build
+  job with no secret compiles the unsigned extension and the web UI; a signing
+  job holds `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`, checks out no code and sends
+  the Firefox build to Mozilla's API with `web-ext sign --channel unlisted`; a
+  check job installs the signed `.xpi` in a normal headless Firefox ESR profile
+  with signatures required, and fails unless Firefox lists it enabled; and the
+  package job runs `make web-build`, then `make deb` with `EXTENSION_DIR`, the
+  signed `.xpi` and the Chromium `.zip`. `make deb` stages the tree
+  (`internal/cmd/stage`, which writes `extension/files.json`), builds
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`
-  pins, and checks it (`internal/cmd/debcheck`); the release job attests the
-  package and attaches it to the GitHub release. The `go install` lines of
+  pins, and checks it (`internal/cmd/debcheck`). A failed or timed-out signing
+  fails the run before any package is built. The release job attests the
+  package and attaches it and the extension's 2 files to the GitHub release.
+- `.github/workflows/amo-validate.yml` validates 1 commit's Firefox archive at
+  Mozilla without releasing it: a manual run on `main` with a commit SHA, whose
+  first job holds no secret and refuses a SHA that is not an ancestor of
+  `origin/main`, and whose second job holds the AMO secrets, checks out no code,
+  uploads the archive with API v5 Upload Create and reads Upload Detail until
+  the validation ends. It creates no version and signs nothing. The `go install` lines of
   `README.md` use `@latest`, the newest tag.
 - The tags are the record of each release, so this file names no latest
   version. The newest 1 is the first line of

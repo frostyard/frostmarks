@@ -122,7 +122,7 @@ vulncheck: ## Report reachable vulnerabilities (govulncheck; needs the network)
 
 check: fmt verify ## Format, then verify (the developer gate)
 
-ci: verify gen-check race cross corrections-base manifest-check web-check extension-check ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
+ci: verify gen-check race cross corrections-base manifest-check web-check extension-check extension-lint ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
 
 clean: ## Remove build output
 	rm -rf build dist coverage.out coverage.html
@@ -155,25 +155,38 @@ web-fmt: ## Format web/ with Biome (nsl)
 # shares web/'s toolchain (pnpm, Biome, TypeScript, Vitest, Vite) and, like
 # web/, runs only in the nsl machine. A pull request builds it unsigned.
 EXTENSION_ENV = export GIT_CEILING_DIRECTORIES="$$PWD" && cd extension && pnpm install --frozen-lockfile --silent
+# The release's version, X.Y.Z, which the build writes into each manifest; an
+# unreleased build keeps the package's 0.0.0.
+EXTENSION_VERSION ?=
 
 extension-check: ## Lint (Biome), typecheck and test extension/ (nsl)
 	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run check'
 
 extension-build: ## Build the unsigned Firefox and Chromium extension into build/extension/ (nsl)
-	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build'
+	$(IN_NSL) '$(EXTENSION_ENV) && $(if $(EXTENSION_VERSION),EXTENSION_VERSION="$(EXTENSION_VERSION)" && )pnpm run build'
+
+extension-lint: ## Lint the unsigned Firefox build with web-ext --self-hosted (nsl)
+	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build && pnpm run lint:web-ext'
 
 # The .deb (docs/specs/lodge-app.md). make deb stages the install tree under
 # build/deb/root and hands it to the nFPM that mise.toml pins; make deb-check
 # reads the package back in Go. make web-build writes web/dist first.
 WEB_DIST := web/dist
 
-deb: ## Build the .deb into dist/ (DEB_VERSION, and a built web/dist; nfpm)
+# The release's signed extension files: the Firefox .xpi that Firefox accepted
+# and the Chromium .zip, in 1 directory (docs/design/browser-extension.md). A
+# release supplies both; the package's check refuses a missing file or an
+# unsigned 1, so no developer tree fakes them.
+EXTENSION_DIR ?=
+
+deb: ## Build the .deb into dist/ (DEB_VERSION, EXTENSION_DIR, and a built web/dist; nfpm)
 	@test -n "$(DEB_VERSION)" || { echo "make deb needs DEB_VERSION, such as DEB_VERSION=0.1.0"; exit 1; }
+	@test -n "$(EXTENSION_DIR)" || { echo "make deb needs EXTENSION_DIR: the signed Firefox .xpi and the Chromium .zip in 1 directory"; exit 1; }
 	@test -f "$(WEB_DIST)/index.html" || { echo "$(WEB_DIST) is not built: run make web-build (nsl)"; exit 1; }
 	rm -rf build/deb
 	mkdir -p build/deb/bin dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(DEB_VERSION)" -o build/deb/bin/ ./cmd/frostmarksd ./cmd/marksctl
-	go run ./internal/cmd/stage -version "$(DEB_VERSION)" -bin build/deb/bin -web "$(WEB_DIST)" -out build/deb/root
+	go run ./internal/cmd/stage -version "$(DEB_VERSION)" -bin build/deb/bin -web "$(WEB_DIST)" -out build/deb/root -extension "$(EXTENSION_DIR)"
 	DEB_VERSION=$(DEB_VERSION) nfpm package -p deb -f packaging/nfpm.yaml -t dist/
 	$(MAKE) --no-print-directory deb-check
 

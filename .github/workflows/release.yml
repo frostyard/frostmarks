@@ -1,8 +1,14 @@
-# Release: a v* tag builds the .deb, attests it and attaches it to a GitHub
-# release (frostyard/core ADR-0011, ADR-0012, ADR-0021; docs/specs/lodge-app.md).
-# `make bump` is the only sanctioned way to push the tag. The build job runs
-# third-party npm code, so it has no write token and no id-token; the release job
-# runs no repository code.
+# Release: a v* tag builds the extension and the .deb, attests the package and
+# attaches it and the extension's 2 files to a GitHub release (frostyard/core
+# ADR-0011, ADR-0012, ADR-0021; docs/design/browser-extension.md, Build and
+# release).
+#
+# `make bump` is the only sanctioned way to push the tag. The jobs that run
+# repository code hold no secret: build compiles the unsigned extension and the
+# web UI, and package builds the .deb from the signed files. The signing job
+# holds the AMO secrets, checks out no code and runs nothing from the archive it
+# sends; the check job installs what came back in Firefox ESR. A signing failure
+# or timeout fails the run before package builds anything.
 name: Release
 
 on:
@@ -15,22 +21,166 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  NODE_VERSION: "24.21.0"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  # The pinned web-ext of extension/package.json's devDependencies, for the 2
+  # jobs that have no checkout: the signing job and the Firefox check.
+  WEB_EXT_VERSION: "10.8.0"
+  # The Firefox add-on's fixed id, which the profile install needs
+  # (extension/manifests/manifest.firefox.json).
+  EXTENSION_ID: "frostmarks@frostyard.invalid"
+
 jobs:
   build:
-    name: Build the .deb (make deb)
+    name: Build the unsigned extension and the web UI
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      NODE_VERSION: "24.21.0"
-      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     steps:
-      - name: Check the tag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # pnpm comes from corepack, pinned with its hash by extension/package.json.
+      - run: corepack enable
+      - name: Build the extension
         env:
           TAG: ${{ github.ref_name }}
         run: |
           printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "the tag $TAG is not vMAJOR.MINOR.PATCH"; exit 1; }
+          make extension-build IN_NSL='sh -c' EXTENSION_VERSION="${TAG#v}"
+          # The Chromium build ships as 1 zip archive; the Firefox build goes to
+          # the signing job unsigned.
+          mkdir -p build/extension-release
+          cd build/extension/chromium
+          zip -qr "$GITHUB_WORKSPACE/build/extension-release/frostmarks-chromium.zip" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-chromium
+          path: build/extension-release/frostmarks-chromium.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-firefox-unsigned
+          path: build/extension/firefox
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    # The only release job that holds the AMO secrets. It checks out no code and
+    # runs nothing from the archive: it sends the unsigned build to Mozilla's
+    # API and uploads what Mozilla signed.
+    name: Sign the Firefox build (unlisted)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-firefox-unsigned
+          path: firefox
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Sign
+        run: |
+          set -eu
+          test -n "$AMO_JWT_ISSUER" && test -n "$AMO_JWT_SECRET" || { echo "the AMO secrets are not set"; exit 1; }
+          # No checkout means no lockfile, so web-ext is installed at the version
+          # that extension/package.json pins.
+          npm install --global "web-ext@${WEB_EXT_VERSION}"
+          test "$(web-ext --version)" = "${WEB_EXT_VERSION}"
+          mkdir -p dist
+          # A timed-out or failed sign exits here, before any package is built.
+          timeout --signal=TERM 600 web-ext sign --channel unlisted --source-dir firefox --artifacts-dir dist
+          xpi="$(find dist -maxdepth 1 -name '*.xpi' -print -quit)"
+          test -n "$xpi" || { echo "web-ext sign returned no .xpi"; exit 1; }
+          cp "$xpi" dist/frostmarks-firefox.xpi
+          sha256sum dist/frostmarks-firefox.xpi | tee dist/frostmarks-firefox.xpi.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-firefox-signed
+          path: |
+            dist/frostmarks-firefox.xpi
+            dist/frostmarks-firefox.xpi.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    # The signed archive goes into a normal, non-temporary Firefox ESR profile
+    # with signatures required; the release stops unless Firefox enables it.
+    name: Install the signed add-on in Firefox ESR
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-firefox-signed
+          path: dist
+      - name: Install Firefox ESR
+        run: |
+          cd dist
+          sha256sum -c frostmarks-firefox.xpi.sha256
+          cd ..
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq firefox-esr
+          firefox-esr --version
+      - name: Load the add-on and check that Firefox enables it
+        run: |
+          set -eu
+          profile="$RUNNER_TEMP/profile"
+          mkdir -p "$profile/extensions"
+          # A normal profile install, not a temporary one: the archive is a file
+          # of the profile's extensions directory, and signatures are required.
+          cp dist/frostmarks-firefox.xpi "$profile/extensions/${EXTENSION_ID}.xpi"
+          printf '%s\n' \
+            'user_pref("xpinstall.signatures.required", true);' \
+            'user_pref("extensions.autoDisableScopes", 0);' > "$profile/user.js"
+          MOZ_HEADLESS=1 firefox-esr --profile "$profile" --no-remote about:blank &
+          pid=$!
+          status=1
+          listed() {
+            python3 -c 'import json,sys
+          with open(sys.argv[1]) as handle:
+              addons = json.load(handle).get("addons", [])
+          found = [a for a in addons if a.get("id") == sys.argv[2]]
+          sys.exit(0 if found and found[0].get("active") and not found[0].get("userDisabled") else 1)' "$profile/extensions.json" "$EXTENSION_ID"
+          }
+          for _ in $(seq 1 60); do
+            if listed 2>/dev/null; then status=0; break; fi
+            sleep 2
+          done
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          if [ "$status" -ne 0 ]; then echo "Firefox ESR does not list ${EXTENSION_ID} as an enabled add-on"; exit 1; fi
+          {
+            echo "### The signed add-on, accepted by Firefox ESR"
+            echo
+            echo "- add-on: \`${EXTENSION_ID}\`, enabled in a normal headless profile"
+            echo "- sha256: \`$(cut -d' ' -f1 dist/frostmarks-firefox.xpi.sha256)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    name: Build and check the .deb
+    needs: [build, sign, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -46,14 +196,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      # pnpm comes from corepack, pinned with its hash by web/package.json.
       - run: corepack enable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-firefox-signed
+          path: build/extension-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-chromium
+          path: build/extension-release
       - name: Build the web UI
         run: make web-build IN_NSL='sh -c'
       - name: Build and check the .deb
         env:
           TAG: ${{ github.ref_name }}
-        run: make deb DEB_VERSION="${TAG#v}"
+        run: make deb DEB_VERSION="${TAG#v}" EXTENSION_DIR=build/extension-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb
@@ -63,18 +220,27 @@ jobs:
 
   release:
     name: Attest and release
-    needs: build
+    needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
       attestations: write
+      actions: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deb
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-firefox-signed
+          path: extension
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-chromium
+          path: extension
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.deb
@@ -83,4 +249,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/*.deb --verify-tag --generate-notes --title "$TAG"
+        run: |
+          rm -f extension/frostmarks-firefox.xpi.sha256
+          gh release create "$TAG" dist/*.deb extension/* --verify-tag --generate-notes --title "$TAG"

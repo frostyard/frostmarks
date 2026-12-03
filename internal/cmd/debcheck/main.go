@@ -7,13 +7,17 @@
 // architecture and dependency are frostmarks', the control archive holds no
 // maintainer script, every member of the data archive is 1 root-owned file or
 // directory under /usr, the 2 binaries are 0755 and not empty, the app's lodge
-// files and its 2 units are there, and app.json names the version.
+// files, the browser extension's signed .xpi, its .zip and files.json are there,
+// the hashes and the sizes of files.json are the archives' own, and app.json
+// names the version.
 package main
 
 import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -71,6 +75,39 @@ const (
 	// appJSONPath is the app's lodge manifest, whose version the check reads.
 	appJSONPath = "usr/share/lodge/apps/marks/app.json"
 )
+
+// The browser extension's files, under the web bundle's extension/ directory:
+// the signed Firefox add-on, the Chromium archive and their manifest
+// (docs/specs/lodge-app.md).
+const (
+	// extensionDir is the extension's directory in the web bundle.
+	extensionDir = "usr/share/lodge/apps/marks/web/extension"
+	// firefoxName is the signed Firefox add-on.
+	firefoxName = "frostmarks-firefox.xpi"
+	// chromiumName is the Chromium archive.
+	chromiumName = "frostmarks-chromium.zip"
+	// filesName is the manifest of the 2 files.
+	filesName = "files.json"
+)
+
+// extensionFile is 1 file of files.json: its name, size, SHA-256 and whether
+// Firefox signed it.
+type extensionFile struct {
+	// Name is the file's name.
+	Name string `json:"name"`
+	// Size is the file's size in bytes.
+	Size int64 `json:"size"`
+	// SHA256 is the file's SHA-256, in lower-case hexadecimal.
+	SHA256 string `json:"sha256"`
+	// Signed is true for a release's signed .xpi.
+	Signed bool `json:"signed"`
+}
+
+// extensionFiles is files.json.
+type extensionFiles struct {
+	// Files are the files.
+	Files []extensionFile `json:"files"`
+}
 
 // binaryFiles are the app's 2 binaries: regular files, 0755, and not empty.
 var binaryFiles = []string{"usr/bin/frostmarksd", "usr/bin/marksctl"}
@@ -454,7 +491,59 @@ func (p *pkg) problems(version string) []string {
 			add("%s names the version %q, want %q", appJSONPath, app.Version, version)
 		}
 	}
+
+	p.extensionProblems(files, add)
 	return problems
+}
+
+// extensionProblems checks the extension's 3 files: each is there, the manifest
+// parses and names both archives, each archive's size and SHA-256 are its own
+// bytes', and both are signed. A development tree's files are marked unsigned,
+// and a package that installs 1 is refused.
+func (p *pkg) extensionProblems(files map[string]entry, add func(string, ...any)) {
+	manifestPath := path.Join(extensionDir, filesName)
+	manifest, ok := files[manifestPath]
+	if !ok {
+		add("the data archive holds no %s", manifestPath)
+		return
+	}
+	var listed extensionFiles
+	if manifest.size == 0 {
+		add("%s is empty", manifestPath)
+		return
+	}
+	if err := json.Unmarshal(manifest.data, &listed); err != nil {
+		add("%s does not parse: %v", manifestPath, err)
+		return
+	}
+	seen := map[string]bool{}
+	for _, file := range listed.Files {
+		if file.Name != firefoxName && file.Name != chromiumName {
+			add("%s names %q, and the extension directory holds only %s and %s", manifestPath, file.Name, firefoxName, chromiumName)
+			continue
+		}
+		seen[file.Name] = true
+		if !file.Signed {
+			add("%s is marked signed: false, and a release ships a signed extension", file.Name)
+		}
+		member, ok := files[path.Join(extensionDir, file.Name)]
+		if !ok {
+			add("the data archive holds no %s", path.Join(extensionDir, file.Name))
+			continue
+		}
+		if member.size != file.Size {
+			add("%s is %d bytes, and %s names %d", file.Name, member.size, manifestPath, file.Size)
+		}
+		sum := sha256.Sum256(member.data)
+		if got := hex.EncodeToString(sum[:]); got != file.SHA256 {
+			add("%s has the SHA-256 %s, and %s names %s", file.Name, got, manifestPath, file.SHA256)
+		}
+	}
+	for _, name := range []string{firefoxName, chromiumName} {
+		if !seen[name] {
+			add("%s names no %s", manifestPath, name)
+		}
+	}
 }
 
 // listing returns 1 line for each member of the data archive, in the archive's

@@ -29,7 +29,7 @@ options page ──▶ web-auth flow ──▶ lodge /oauth/authorize ─▶ con
 
 | Part | Does |
 | --- | --- |
-| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts, a fixed `browser_specific_settings.gecko.id`, `strict_min_version` 140, and `data_collection_permissions` with `required: ["browsingActivity", "websiteContent"]`: Save sends the tab's URL and title out of the browser, to lodge. Firefox shows both at install. The key and the ID are in the source tree. Neither is a secret. |
+| `manifest.json` (2 builds) | MV3. Permissions: `activeTab`, `storage`, `identity`. Optional host permissions: `https://*/*`, `http://127.0.0.1/*` and `http://localhost/*`. At setup the extension asks only for lodge's origin. Chromium: a background service worker and a fixed public `key`, so the ID is the same on every install. Firefox: background scripts, a fixed `browser_specific_settings.gecko.id`, `strict_min_version` 140, `gecko_android.strict_min_version` 142, and `data_collection_permissions` with `required: ["browsingActivity", "websiteContent"]`: Save sends the tab's URL and title out of the browser, to lodge. Firefox shows both at install. The 2 categories and the 2 versions are Mozilla's taxonomy (extensionworkshop.com, Firefox built-in data consent, page last updated 2026-10-18): desktop Firefox supports the key from 140, Firefox for Android from 142. The key and the ID are in the source tree. Neither is a secret. |
 | background | Holds the setup state, the tokens and the MCP session. It is the only part that talks to lodge. A refresh runs only here, 1 at a time. |
 | options page | lodge's address, Connect, the state of the setup, Open approval page, Check again, Sign out. |
 | popup | The tab's title (editable) and URL, the folder picker, Save, and the result. |
@@ -192,12 +192,16 @@ tab or a restarted worker resumes at the first step not done.
   required, and goes on only if Firefox enables it. If signing or that
   check fails or times out, the release fails before it builds the `.deb`,
   and it publishes nothing.
-- A pull request lints the unsigned build (`web-ext lint --self-hosted`).
-  A manual workflow uploads it to Mozilla for validation only, before a
-  release is tagged.
+- A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
+  `make extension-lint` and so in `make ci`, with no secret. A manual workflow
+  (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to
+  Mozilla for validation only, before a release is tagged: its first job holds
+  no secret and refuses a SHA outside `main`, and its second job holds the key,
+  checks out no code, and creates no version.
 - The same workflow run passes the signed `.xpi` and the `.zip` to
-  `make deb`. That puts them, with `extension/files.json` (each file's
-  name, size, SHA-256 and `signed`), under the web build's `extension/`.
+  `make deb EXTENSION_DIR=…`, which refuses to build without them. That puts
+  them, with `extension/files.json` (each file's name, size, SHA-256 and
+  `signed`), under the web build's `extension/`.
   The `.deb` check fails on a missing file, a hash that differs, or
   `signed: false`. The release attaches the same 2 files. A development
   tree with the unsigned build, marked `signed: false`, exists only for

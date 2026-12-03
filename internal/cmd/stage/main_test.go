@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -102,7 +105,7 @@ func TestStage(t *testing.T) {
 	t.Chdir(moduleRoot(t))
 	binDir, webDir := fixtures(t)
 	out := t.TempDir()
-	if err := stage(version, binDir, webDir, out); err != nil {
+	if err := stage(options{version: version, binDir: binDir, webDir: webDir, out: out}); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
 	usr := filepath.Join(out, "usr")
@@ -218,7 +221,7 @@ func TestStageRefusals(t *testing.T) {
 		{name: "a symlink in the bundle", version: version, web: withSymlink(t, webDir)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := stage(test.version, binDir, test.web, t.TempDir()); err == nil {
+			if err := stage(options{version: test.version, binDir: binDir, webDir: test.web, out: t.TempDir()}); err == nil {
 				t.Fatal("stage passed, and it must refuse")
 			}
 		})
@@ -271,6 +274,130 @@ func copyWeb(t *testing.T, dir string) string {
 		t.Fatalf("copy the web directory: %v", err)
 	}
 	return out
+}
+
+// stagedManifest reads the tree's extension/files.json.
+func stagedManifest(t *testing.T, usr string) stagedFiles {
+	t.Helper()
+	path := filepath.Join(usr, appDir, "web", extensionDirName, filesName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var manifest stagedFiles
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return manifest
+}
+
+// TestStagePutsExtensionFilesAndManifest checks a release's tree: the 2 files and
+// their manifest are under the web bundle's extension/, the manifest names each
+// file's size and hash, and both are signed.
+func TestStagePutsExtensionFilesAndManifest(t *testing.T) {
+	t.Chdir(moduleRoot(t))
+	binDir, webDir := fixtures(t)
+	bodies := map[string]string{
+		firefoxName:  "PK\x03\x04signed add-on\n",
+		chromiumName: "PK\x03\x04chromium build\n",
+	}
+	extensionDir := t.TempDir()
+	for name, body := range bodies {
+		if err := os.WriteFile(filepath.Join(extensionDir, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	out := t.TempDir()
+	opts := options{version: version, binDir: binDir, webDir: webDir, out: out, extension: extensionDir}
+	if err := stage(opts); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	usr := filepath.Join(out, usrDir)
+	for _, name := range []string{firefoxName, chromiumName, filesName} {
+		rel := filepath.Join(appDir, "web", extensionDirName, name)
+		info, err := os.Stat(filepath.Join(usr, rel))
+		if err != nil {
+			t.Fatalf("stat %s: %v", rel, err)
+		}
+		if got, want := info.Mode().Perm(), os.FileMode(filePerm); got != want {
+			t.Errorf("the mode of %s = %#o, want %#o", rel, got, want)
+		}
+	}
+	manifest := stagedManifest(t, usr)
+	if got, want := len(manifest.Files), 2; got != want {
+		t.Fatalf("files.json names %d files, want %d", got, want)
+	}
+	for _, file := range manifest.Files {
+		body, ok := bodies[file.Name]
+		if !ok {
+			t.Errorf("files.json names %s, which the release directory does not hold", file.Name)
+			continue
+		}
+		want := sha256.Sum256([]byte(body))
+		if got := hex.EncodeToString(want[:]); file.SHA256 != got {
+			t.Errorf("the hash of %s is %q, want %q", file.Name, file.SHA256, got)
+		}
+		if file.Size != int64(len(body)) {
+			t.Errorf("the size of %s is %d, want %d", file.Name, file.Size, len(body))
+		}
+		if !file.Signed {
+			t.Errorf("%s is marked unsigned in a release's tree", file.Name)
+		}
+	}
+}
+
+// TestStageUnsignedTreeIsMarked checks a development tree: the stage archives the
+// 2 unsigned builds and marks both files unsigned, so that the .deb check refuses
+// it.
+func TestStageUnsignedTreeIsMarked(t *testing.T) {
+	t.Chdir(moduleRoot(t))
+	binDir, webDir := fixtures(t)
+	buildDir := t.TempDir()
+	for target, files := range map[string]map[string]string{
+		firefoxTarget:  {"manifest.json": `{"manifest_version":3}`, "background.js": "void 0;\n"},
+		chromiumTarget: {"manifest.json": `{"manifest_version":3}`, "background.js": "void 0;\n"},
+	} {
+		for name, body := range files {
+			path := filepath.Join(buildDir, target, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("make %s: %v", filepath.Dir(path), err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatalf("write %s: %v", path, err)
+			}
+		}
+	}
+	out := t.TempDir()
+	opts := options{version: version, binDir: binDir, webDir: webDir, out: out, unsigned: buildDir}
+	if err := stage(opts); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	usr := filepath.Join(out, usrDir)
+	manifest := stagedManifest(t, usr)
+	if got, want := len(manifest.Files), 2; got != want {
+		t.Fatalf("files.json names %d files, want %d", got, want)
+	}
+	for _, file := range manifest.Files {
+		if file.Signed {
+			t.Errorf("%s is marked signed in a development tree", file.Name)
+		}
+		path := filepath.Join(usr, appDir, "web", extensionDirName, file.Name)
+		archive, err := zip.OpenReader(path)
+		if err != nil {
+			t.Fatalf("read %s as a zip archive: %v", file.Name, err)
+		}
+		var names []string
+		for _, member := range archive.File {
+			names = append(names, member.Name)
+		}
+		if err := archive.Close(); err != nil {
+			t.Fatalf("close %s: %v", file.Name, err)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, []string{"background.js", "manifest.json"}) {
+			t.Errorf("the entries of %s are %v", file.Name, names)
+		}
+	}
 }
 
 // TestBinariesAreTheCommands checks that the 2 names of the tree are the
