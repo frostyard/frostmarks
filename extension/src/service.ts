@@ -768,7 +768,15 @@ export class ExtensionService {
     this.assertCurrent(origin, epoch);
     const session = response.headers.get("Mcp-Session-Id");
     if (session) this.sessionId = session;
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      // The request was sent and its answer is lost: lodge may have run it.
+      // Report the uncertain send, keep the epoch check, and never replay it.
+      this.assertCurrent(origin, epoch);
+      throw new ServiceError("not-sure", error instanceof Error ? error.message : String(error));
+    }
     this.assertCurrent(origin, epoch);
     if (!text.trim()) return { status: response.status, body: undefined };
     const contentType = response.headers.get("Content-Type") ?? "";

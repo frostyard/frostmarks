@@ -97,8 +97,18 @@ describe("the popup's save", () => {
     const outcome = await saveWith(actions, INPUT);
     expect(outcome.result.text).toContain("insufficient_scope");
     expect(ops).toEqual(["saveBookmark", "folders"]);
-    expect(outcome.folders?.folders).toEqual(["/", "/work"]);
+    expect(outcome.folders).toEqual({ ok: true, list: { folders: ["/", "/work"], lastFolder: "/work" } });
     expect(outcome.result.reload).toBe(true);
+  });
+
+  it("keeps the save error when the folder reload fails", async () => {
+    const { actions } = sendWith([
+      { ok: false, code: "tool", message: "the URL is already bookmarked in /work" },
+      { ok: false, code: "gateway", message: "insufficient_scope: marks:read is required" },
+    ]);
+    const outcome = await saveWith(actions, INPUT);
+    expect(outcome.result.text).toBe("the URL is already bookmarked in /work");
+    expect(outcome.folders).toEqual({ ok: false, message: "insufficient_scope: marks:read is required" });
   });
 
   it("shows the saved folder and asks for no reload", async () => {

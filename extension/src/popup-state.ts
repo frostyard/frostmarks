@@ -81,16 +81,35 @@ export interface FoldersReply {
   lastFolder?: string;
 }
 
-// foldersFrom reads the background's folder answer, and always holds /: the
-// root is where a save falls back to.
-export function foldersFrom(reply: unknown): FoldersReply {
-  const folders =
-    isRecord(reply) && reply.ok === true && Array.isArray(reply.folders)
-      ? reply.folders.filter((folder): folder is string => typeof folder === "string")
-      : [];
+export interface FolderListOk {
+  ok: true;
+  list: FoldersReply;
+}
+
+export interface FolderListError {
+  ok: false;
+  message: string;
+}
+
+export type FolderList = FolderListOk | FolderListError;
+
+// folderList parses the background's wire answer once, into the typed list the
+// popup renders. A failure keeps the background's own text, which is what the
+// popup shows instead of a picker.
+export function folderList(reply: unknown): FolderList {
+  if (!isRecord(reply) || reply.ok !== true) {
+    const message =
+      isRecord(reply) && typeof reply.message === "string" && reply.message.trim() !== ""
+        ? reply.message
+        : "The folders could not be listed.";
+    return { ok: false, message };
+  }
+  const folders = Array.isArray(reply.folders)
+    ? reply.folders.filter((folder): folder is string => typeof folder === "string")
+    : [];
   if (!folders.includes("/")) folders.unshift("/");
-  const lastFolder = isRecord(reply) && typeof reply.lastFolder === "string" ? reply.lastFolder : undefined;
-  return { folders, lastFolder };
+  const lastFolder = typeof reply.lastFolder === "string" ? reply.lastFolder : undefined;
+  return { ok: true, list: { folders, lastFolder } };
 }
 
 export interface SaveResult {
@@ -136,19 +155,20 @@ export interface SaveInput {
 }
 
 // saveWith saves the tab and, after an error, reloads the folders. It is the
-// popup's whole save path, so the tests drive it with no page.
+// popup's whole save path, so the tests drive it with no page. A reload that
+// fails is reported as such, and never replaces the save's own error.
 export async function saveWith(
   actions: PopupActions,
   input: SaveInput,
-): Promise<{ result: SaveResult; folders?: FoldersReply }> {
+): Promise<{ result: SaveResult; folders?: FolderList }> {
   const reply = await actions.send("saveBookmark", { ...input });
   const result = saveResult(reply);
   if (!result.reload) return { result };
   let reloaded: unknown;
   try {
     reloaded = await actions.send("folders");
-  } catch {
-    return { result };
+  } catch (error) {
+    return { result, folders: { ok: false, message: error instanceof Error ? error.message : String(error) } };
   }
-  return { result, folders: foldersFrom(reloaded) };
+  return { result, folders: folderList(reloaded) };
 }

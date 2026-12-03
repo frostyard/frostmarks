@@ -64,7 +64,8 @@ async function handle(raw: unknown): Promise<unknown> {
       case "folders":
         return { ok: true, folders: await service.listFolders(), lastFolder: service.current.lastFolder };
       case "saveBookmark": {
-        if (typeof raw.url !== "string" || typeof raw.folder !== "string") {
+        // An empty folder is not a folder: refuse it here, before any call.
+        if (typeof raw.url !== "string" || typeof raw.folder !== "string" || raw.folder === "") {
           return { ok: false, code: "message", message: "no bookmark" };
         }
         const folder = await service.createBookmark({

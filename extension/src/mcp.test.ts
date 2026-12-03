@@ -488,6 +488,62 @@ describe("the popup's tools", () => {
     expect(reopened.current.lastFolder).toBe("/work");
   });
 
+  it("maps a failed answer-body read to not-sure and sends the call once", async () => {
+    const { service, http } = await serviceWith((call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      if (rpcCall(call).method !== "tools/call") return jsonResponse(500, {});
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: async () => {
+          throw new Error("connection reset while reading the body");
+        },
+      };
+    });
+
+    await expect(
+      service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" }),
+    ).rejects.toMatchObject({ code: "not-sure" });
+    // One write, never a replay, and no state written from the lost answer.
+    expect(http.calls.filter((call) => rpcCall(call).method === "tools/call")).toHaveLength(1);
+    expect(service.current.lastFolder).toBeUndefined();
+    expect(service.current.origin).toBe(ORIGIN);
+    expect(service.current.tokens?.access).toBe("access-1");
+  });
+
+  it("discards a lost answer body after Sign out instead of reporting it", async () => {
+    let finish: (error: Error) => void = () => undefined;
+    let started: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { service, http } = await serviceWith((call) => {
+      const opened = handshake(call);
+      if (opened) return opened;
+      if (rpcCall(call).method !== "tools/call") return jsonResponse(500, {});
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: () => {
+          started();
+          return new Promise<string>((_resolve, reject) => {
+            finish = reject;
+          });
+        },
+      };
+    });
+
+    const saving = service.createBookmark({ url: "https://example.com/a", title: "A", folder: "/work" });
+    await reading;
+    await service.signOut();
+    finish(new Error("connection reset while reading the body"));
+
+    await expect(saving).rejects.toMatchObject({ code: "stale" });
+    expect(http.calls.filter((call) => rpcCall(call).method === "tools/call")).toHaveLength(1);
+    expect(service.current.tokens).toBeUndefined();
+  });
+
   it("reports the app's already_exists text from a failed tool call", async () => {
     const text = "the URL https://example.com/a is already bookmarked in /work";
     const { service } = await serviceWith(

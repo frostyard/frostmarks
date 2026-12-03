@@ -1,7 +1,8 @@
 import { browserApi } from "./browser";
 import {
+  type FolderList,
   type FoldersReply,
-  foldersFrom,
+  folderList,
   isSavableUrl,
   type PopupView,
   popupView,
@@ -13,6 +14,8 @@ import { isRecord } from "./state";
 // The popup reads the active tab, asks the background for the approvals, the
 // folders and the last folder, and saves through marks_create_bookmark. It
 // never holds a token: the background is the only part that talks to lodge.
+// Save and the picker stay off until a folder list has rendered, so no save
+// can run with an empty folder.
 const api = browserApi();
 
 interface Reply {
@@ -44,6 +47,14 @@ async function send(op: string, extra: Record<string, unknown> = {}): Promise<Re
 }
 
 let view: PopupView = popupView({ url: undefined, signedIn: false, permission: false, tools: [] });
+// foldersReady is true only after a folder list rendered: Save waits for it.
+let foldersReady = false;
+
+function setReadiness(): void {
+  const enabled = view.save && foldersReady;
+  save.disabled = !enabled;
+  folder.disabled = !enabled;
+}
 
 function renderView(next: PopupView): void {
   view = next;
@@ -57,26 +68,50 @@ function renderView(next: PopupView): void {
     link.textContent = "Open the options page";
     note.append(" ", link);
   }
-  save.disabled = !view.save;
-  folder.disabled = !view.save;
+  setReadiness();
 }
 
-function renderFolders(reply: unknown, preferredFolder?: string): void {
-  const { folders, lastFolder }: FoldersReply = foldersFrom(reply);
+// renderFolders draws a parsed list and starts on the folder it kept, or on
+// the last one, or on /.
+function renderFolders(list: FoldersReply, preferred?: string): void {
   folder.replaceChildren(
-    ...folders.map((path) => {
+    ...list.folders.map((path) => {
       const option = document.createElement("option");
       option.value = path;
       option.textContent = path;
       return option;
     }),
   );
-  const chosen = preferredFolder !== undefined && folders.includes(preferredFolder) ? preferredFolder : undefined;
-  folder.value = chosen ?? startFolder(lastFolder, folders);
+  const kept = preferred !== undefined && list.folders.includes(preferred) ? preferred : undefined;
+  folder.value = kept ?? startFolder(list.lastFolder, list.folders);
+  foldersReady = list.folders.length > 0;
+  setReadiness();
 }
 
-async function loadFolders(preferredFolder?: string): Promise<void> {
-  renderFolders(await send("folders"), preferredFolder);
+// failFolders shows the background's own text and turns Save off: a picker
+// with no list cannot offer a folder, so the save fails closed.
+function failFolders(message: string): void {
+  foldersReady = false;
+  folder.replaceChildren();
+  result.textContent = message;
+  setReadiness();
+}
+
+async function loadFolders(preferred?: string): Promise<boolean> {
+  let reply: Reply;
+  try {
+    reply = await send("folders");
+  } catch (error) {
+    failFolders(error instanceof Error ? error.message : String(error));
+    return false;
+  }
+  const list = folderList(reply);
+  if (!list.ok) {
+    failFolders(list.message);
+    return false;
+  }
+  renderFolders(list.list, preferred);
+  return true;
 }
 
 async function open(): Promise<void> {
@@ -97,22 +132,33 @@ async function open(): Promise<void> {
 }
 
 save.addEventListener("click", () => {
+  // A save needs a rendered folder: an empty value never reaches the app.
+  const chosen = folder.value;
+  if (!view.save || !foldersReady || chosen === "") return;
   const url = urlLine.textContent ?? "";
   void (async () => {
     save.disabled = true;
+    folder.disabled = true;
     result.textContent = "";
     try {
       const outcome = await saveWith(
         { send: (op, extra) => send(op, extra) },
-        { url, title: title.value.trim(), folder: folder.value },
+        { url, title: title.value.trim(), folder: chosen },
       );
       result.textContent = outcome.result.text;
-      if (outcome.folders) renderFolders(outcome.folders, folder.value);
       if (outcome.result.optionsLink) {
         renderView({ ...view, message: outcome.result.text, save: false, optionsLink: true });
+        return;
+      }
+      if (outcome.folders?.ok === true) {
+        // Keep the chosen folder when the reload still lists it.
+        renderFolders(outcome.folders.list, chosen);
+      } else if (outcome.folders !== undefined) {
+        // The reload failed: keep the save's own error, and fail closed.
+        failFolders(outcome.result.text);
       }
     } finally {
-      save.disabled = !view.save;
+      setReadiness();
     }
   })();
 });
