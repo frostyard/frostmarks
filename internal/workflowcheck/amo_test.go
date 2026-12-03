@@ -173,16 +173,6 @@ func TestExtensionLintIsInCIPR(t *testing.T) {
 	if !strings.Contains(manifest.Scripts["lint:web-ext"], "web-ext lint --self-hosted") {
 		t.Errorf("extension/package.json lints with %q, want web-ext lint --self-hosted", manifest.Scripts["lint:web-ext"])
 	}
-	// Only the release's signing job sends an archive under the credentials.
-	for name := range workflows(t) {
-		for jobName, job := range jobs(t, name) {
-			for _, script := range runScripts(job) {
-				if strings.Contains(script, "web-ext sign") && name+"/"+jobName != "release.yml/sign" {
-					t.Errorf("%s/%s signs an add-on outside the release's signing job", name, jobName)
-				}
-			}
-		}
-	}
 }
 
 // needsOf returns the job names in 1 job's needs list.

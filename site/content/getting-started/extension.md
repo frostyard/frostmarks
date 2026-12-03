@@ -18,8 +18,7 @@ manifest of them:
 
 lodge serves them at `https://LODGE/app/marks/extension/`, so frostmarks' page
 in lodge shows **Download for Firefox** and **Download for Chromium** when the
-package ships them. Download the 1 of your browser, or take it from the
-package's directory.
+package ships them.
 
 ## Firefox
 
@@ -30,18 +29,17 @@ package's directory.
    **website content**. The extension sends the tab's address and title to your
    lodge when you save, and to nothing else.
 
-Firefox 140 or later is required. The add-on is signed by Mozilla, so a normal
-Firefox installs it, and it stays installed after a restart.
+Firefox 140 or later is required. Mozilla signs the add-on, so Firefox installs
+it, and it stays after a restart.
 
 ## Chromium
 
-1. Download `frostmarks-chromium.zip`, or copy it from the directory above.
-2. Unzip it into a directory you keep, such as `~/frostmarks-extension`.
-3. Open `chrome://extensions`, turn on **Developer mode**, press **Load
+1. Download `frostmarks-chromium.zip`, or copy it from the directory above, and
+   unzip it into a directory you keep, such as `~/frostmarks-extension`.
+2. Open `chrome://extensions`, turn on **Developer mode**, press **Load
    unpacked**, and choose that directory.
 
-Chromium loads an unpacked extension until you remove it, and it asks you to
-approve the same data use when you first save.
+Chromium loads it until you remove it, and asks the same data question.
 
 ## Connect it
 
@@ -55,5 +53,4 @@ address, a folder picker and **Save**.
 
 ## Next
 
-[Save from your browser](../guides/save-from-browser.md) covers the bookmarklet, which
-needs no extension.
+[Save from your browser](../guides/save-from-browser.md) covers the bookmarklet.
