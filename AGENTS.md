@@ -202,8 +202,8 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`
   pins, and checks it (`internal/cmd/debcheck`). A failed or timed-out signing
   fails the run before any package is built. The release job attests the
-  package and attaches it and the extension's 2 files to the GitHub release. The `go install` lines of
-  `README.md` use `@latest`, the newest tag.
+  package and attaches it and the extension's 2 files to the GitHub release.
+  The `go install` lines of `README.md` use `@latest`, the newest tag.
 - The tags are the record of each release, so this file names no latest
   version. The newest 1 is the first line of
   `git ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v[0-9]*'`,
