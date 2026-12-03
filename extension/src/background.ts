@@ -37,6 +37,11 @@ async function handle(raw: unknown): Promise<unknown> {
     switch (raw.op) {
       case "load":
         return { ok: true, ...(await snapshot()) };
+      case "openOptions": {
+        // A user's open reads the tools fresh; an internal re-render uses load.
+        const fresh = await service.refreshOnOpen();
+        return { ok: true, tools: fresh, ...(await snapshot()) };
+      }
       case "setAddress": {
         if (typeof raw.address !== "string") return { ok: false, code: "address", message: "no address" };
         const result = await service.setAddress(raw.address);
