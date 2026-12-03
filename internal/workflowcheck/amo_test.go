@@ -428,7 +428,7 @@ func TestSignerToolingIsLockedAndSecretless(t *testing.T) {
 		t.Error("the signer's job does not check out the repository's lockfile")
 	}
 	signerScripts := runScripts(signer)
-	for _, want := range []string{"--frozen-lockfile", "--ignore-scripts"} {
+	for _, want := range []string{"--frozen-lockfile", "--ignore-scripts", "--node-linker=hoisted"} {
 		if !scriptHolds(signerScripts, want) {
 			t.Errorf("the signer's install lacks %s", want)
 		}
@@ -497,7 +497,7 @@ func TestFirefoxESRIsAPinnedMozillaArchive(t *testing.T) {
 	if !scriptHolds(scripts, "sha256sum -c -") {
 		t.Error("the check installs Mozilla's archive without verifying its SHA-256")
 	}
-	if !scriptHolds(scripts, "xpinstall.signatures.required") {
+	if !scriptHolds(scripts, `xpinstall.signatures.required", true)`) {
 		t.Error("the check's profile does not require signatures")
 	}
 	for _, script := range scripts {
