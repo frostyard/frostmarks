@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Bind the MCP session and any in-flight initialization to the current connection: Sign out or an address switch forgets the session, a stale handshake stores none, and a failed initialized notification leaves no session that a later initialize treats as ready.",
+  "evidence": "owner correction on ticket d1203-16, slice B, point 4, 2026-12-03",
+  "promoted_to": "extension/src/mcp.test.ts"
+}

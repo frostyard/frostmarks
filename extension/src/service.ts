@@ -366,6 +366,7 @@ export class ExtensionService {
   // not the call worked. It keeps the address and the client.
   async signOut(): Promise<{ revokeFailed: boolean }> {
     const epoch = ++this.epoch;
+    this.sessionId = undefined;
     const tokens = this.state.tokens;
     let revokeFailed = false;
     if (tokens?.refresh) {
@@ -402,6 +403,9 @@ export class ExtensionService {
   }
 
   private async doInitialize(): Promise<void> {
+    const origin = this.state.origin;
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const epoch = this.epoch;
     this.sessionId = undefined;
     const opened = await this.mcpPost({
       jsonrpc: "2.0",
@@ -421,9 +425,17 @@ export class ExtensionService {
       );
     }
     if (!this.sessionId) throw new ServiceError("session-failed", "initialize answered no Mcp-Session-Id");
-    const notified = await this.mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" });
-    if (notified.status >= 400) {
-      throw new ServiceError("session-failed", `initialized answered ${notified.status}`, notified.status);
+    try {
+      const notified = await this.mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" });
+      this.assertCurrent(origin, epoch);
+      if (notified.status >= 400) {
+        throw new ServiceError("session-failed", `initialized answered ${notified.status}`, notified.status);
+      }
+    } catch (error) {
+      // A handshake that did not finish leaves no session that a later call
+      // could mistake for ready.
+      if (this.isCurrent(origin, epoch)) this.sessionId = undefined;
+      throw error;
     }
   }
 
@@ -438,6 +450,15 @@ export class ExtensionService {
   }
 
   checkTools(): Promise<string[]> {
+    return this.listTools();
+  }
+
+  // refreshOnOpen is the options page's fresh read on a user's open. Internal
+  // re-renders load the cached state instead, and a new access request never
+  // lists the tools.
+  async refreshOnOpen(): Promise<string[] | undefined> {
+    if (!this.state.origin || !this.state.tokens) return undefined;
+    if (!(await this.hasPermission())) return undefined;
     return this.listTools();
   }
 
@@ -511,7 +532,9 @@ export class ExtensionService {
   }
 
   private async mcpPost(message: unknown): Promise<{ status: number; body: unknown }> {
-    if (!this.state.origin) throw new ServiceError("address", "Set lodge's address first");
+    const origin = this.state.origin;
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const epoch = this.epoch;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -520,7 +543,7 @@ export class ExtensionService {
     if (this.sessionId) headers["Mcp-Session-Id"] = this.sessionId;
     let response: HttpResponse;
     try {
-      response = await this.fetch(`${this.state.origin}/gateway/mcp`, {
+      response = await this.fetch(`${origin}/gateway/mcp`, {
         method: "POST",
         headers,
         body: JSON.stringify(message),
@@ -529,20 +552,27 @@ export class ExtensionService {
       // Not sure whether lodge ran it: never send it twice.
       throw new ServiceError("not-sure", error instanceof Error ? error.message : String(error));
     }
+    this.assertCurrent(origin, epoch);
     const session = response.headers.get("Mcp-Session-Id");
     if (session) this.sessionId = session;
     const text = await response.text();
+    this.assertCurrent(origin, epoch);
     if (!text.trim()) return { status: response.status, body: undefined };
     const contentType = response.headers.get("Content-Type") ?? "";
-    if (contentType.includes("text/event-stream")) {
-      const lines = text
-        .split("\n")
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim());
-      const last = lines.at(-1);
-      return { status: response.status, body: last ? JSON.parse(last) : undefined };
+    try {
+      if (contentType.includes("text/event-stream")) {
+        const lines = text
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim());
+        const last = lines.at(-1);
+        return { status: response.status, body: last ? JSON.parse(last) : undefined };
+      }
+      return { status: response.status, body: JSON.parse(text) };
+    } catch {
+      // A gateway error can answer plain text; the status still reports it.
+      return { status: response.status, body: undefined };
     }
-    return { status: response.status, body: JSON.parse(text) };
   }
 
   private async clearTokens(): Promise<void> {

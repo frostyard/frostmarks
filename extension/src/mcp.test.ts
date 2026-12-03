@@ -201,7 +201,7 @@ describe("the access request", () => {
     expect(http.calls).toHaveLength(0);
   });
 
-  it("does not poll tools/list while a delayed approval is pending, then refreshes once", async () => {
+  it("does not poll while a delayed approval is pending and refreshes once when the page reopens", async () => {
     let approved = false;
     let toolsCalls = 0;
     const { service } = await serviceWith((call) => {
@@ -237,9 +237,9 @@ describe("the access request", () => {
     expect(toolsCalls).toBe(0);
     expect(optionsView({ state: service.current, now: 1_000_000, permission: true }).kind).toBe("waiting");
 
-    // The admin approves; the page's Check again reads the list once.
+    // The admin approves; a user who reopens the page reads the list once.
     approved = true;
-    const names = await service.checkTools();
+    const names = await service.refreshOnOpen();
     expect(names).toEqual([WRITE_TOOL, READ_TOOL]);
     expect(toolsCalls).toBe(1);
     expect(optionsView({ state: service.current, now: 1_000_000, permission: true }).kind).toBe("ready");
@@ -254,5 +254,85 @@ describe("the access request", () => {
     };
     expect(optionsView({ state, now: 999_999, permission: true }).kind).toBe("waiting");
     expect(optionsView({ state, now: 1_000_000, permission: true }).kind).toBe("expired");
+  });
+});
+
+describe("the MCP session's connection", () => {
+  it("forgets the session on Sign out", async () => {
+    let initializeCalls = 0;
+    const { service } = await serviceWith((call) => {
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        return jsonResponse(200, mcpResult(1, { serverInfo: { name: "lodge" } }), {
+          "Mcp-Session-Id": `session-${initializeCalls}`,
+        });
+      }
+      if (rpc.method === "notifications/initialized") return textResponse(202, "");
+      if (rpc.method === "tools/list") return jsonResponse(200, mcpResult(2, tools([READ_TOOL])));
+      return jsonResponse(500, {});
+    });
+    await service.listTools();
+    expect(initializeCalls).toBe(1);
+
+    await service.signOut();
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+    await service.initialize();
+
+    expect(initializeCalls).toBe(2);
+  });
+  it("leaves no session when the initialized notification fails", async () => {
+    let initializeCalls = 0;
+    const { service } = await serviceWith((call) => {
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        return jsonResponse(200, mcpResult(1, { serverInfo: { name: "lodge" } }), { "Mcp-Session-Id": "session-1" });
+      }
+      if (rpc.method === "notifications/initialized") return textResponse(500, "no");
+      return jsonResponse(500, {});
+    });
+
+    await expect(service.initialize()).rejects.toMatchObject({ code: "session-failed" });
+    await expect(service.initialize()).rejects.toMatchObject({ code: "session-failed" });
+
+    expect(initializeCalls).toBe(2);
+  });
+  it("discards an initialization that finishes after Sign out", async () => {
+    let initializeCalls = 0;
+    let firstHandshake = true;
+    let finish: () => void = () => undefined;
+    let markStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const { service } = await serviceWith((call) => {
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        return jsonResponse(200, mcpResult(1, { serverInfo: { name: "lodge" } }), {
+          "Mcp-Session-Id": `session-${initializeCalls}`,
+        });
+      }
+      if (rpc.method === "notifications/initialized") {
+        if (!firstHandshake) return textResponse(202, "");
+        firstHandshake = false;
+        return new Promise((resolve) => {
+          finish = () => resolve(textResponse(202, ""));
+          markStarted();
+        });
+      }
+      return jsonResponse(500, {});
+    });
+
+    const opening = service.initialize();
+    await started;
+    await service.signOut();
+    finish();
+
+    await expect(opening).rejects.toMatchObject({ code: "stale" });
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+    await service.initialize();
+    expect(initializeCalls).toBe(2);
   });
 });

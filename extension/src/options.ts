@@ -1,5 +1,6 @@
 import { browserApi } from "./browser";
 import { optionsView } from "./options-state";
+import { requestHostPermission } from "./permission";
 import { type ExtensionState, isRecord } from "./state";
 
 // The options page runs setup through the background and shows the design's
@@ -69,8 +70,16 @@ function render(reply: Reply): void {
   showButton(signOut, view.actions.signOut);
 }
 
-async function refresh(): Promise<void> {
+// loadCached is an internal re-render after an action: it never lists tools.
+async function loadCached(): Promise<void> {
   const reply = await send("load");
+  if (reply.state?.origin) address.value = reply.state.origin;
+  render(reply);
+}
+
+// openPage is a user's open: step 5 lists the tools fresh, once, with no poll.
+async function openPage(): Promise<void> {
+  const reply = await send("openOptions");
   if (reply.state?.origin) address.value = reply.state.origin;
   render(reply);
 }
@@ -79,20 +88,28 @@ async function run(action: () => Promise<void>): Promise<void> {
   try {
     await action();
   } finally {
-    await refresh();
+    await loadCached();
   }
 }
 
 connect.addEventListener("click", () => {
+  // The permission call must happen synchronously inside this user action:
+  // Firefox opens its prompt only in that window.
+  let permission: ReturnType<typeof requestHostPermission>;
+  try {
+    permission = requestHostPermission(api, address.value);
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+    return;
+  }
   void run(async () => {
     const set = await send("setAddress", { address: address.value });
     if (!set.ok) {
       render(set);
       return;
     }
-    const permission = await send("requestPermission");
-    if (!permission.granted) {
-      render({ ...permission, ok: true, state: set.state });
+    if (!(await permission.granted)) {
+      render({ ...set, permission: false });
       return;
     }
     const connected = await send("connect");
@@ -135,4 +152,4 @@ signOut.addEventListener("click", () => {
   });
 });
 
-void refresh();
+void openPage();

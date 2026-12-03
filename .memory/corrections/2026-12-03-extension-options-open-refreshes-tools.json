@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "An options page's user open lists the tools fresh exactly once; internal re-renders read the cached state, a new access request never lists the tools, and nothing polls.",
+  "evidence": "owner correction on ticket d1203-16, slice B, point 3, 2026-12-03",
+  "promoted_to": "extension/src/service.ts"
+}
