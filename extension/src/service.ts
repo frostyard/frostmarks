@@ -66,6 +66,9 @@ export class ExtensionService {
   private readonly e2e: boolean;
   private state: ExtensionState = emptyState();
   private refreshInFlight: Promise<Tokens> | null = null;
+  // epoch changes when the address or the sign-in changes. An operation that
+  // finishes later must not write a client or tokens into the new connection.
+  private epoch = 0;
 
   constructor(options: ServiceOptions) {
     this.api = options.api;
@@ -122,21 +125,35 @@ export class ExtensionService {
         permissionRemoved = true;
       }
     }
+    if (previous !== origin) this.epoch += 1;
     this.state.origin = origin;
     await this.persist();
     return { origin, pattern: hostPattern(origin), permissionRemoved };
   }
 
+  private isCurrent(origin: string, epoch: number, refresh?: string): boolean {
+    if (this.epoch !== epoch || this.state.origin !== origin) return false;
+    if (refresh !== undefined && this.state.tokens?.refresh !== refresh) return false;
+    return true;
+  }
+
+  private assertCurrent(origin: string, epoch: number, refresh?: string): void {
+    if (!this.isCurrent(origin, epoch, refresh)) {
+      throw new ServiceError("stale", "The address or the sign-in changed; the result is discarded");
+    }
+  }
+
   // ensureClient reuses the client only while the origin and the browser's
-  // redirect URI are both the same; otherwise it registers again.
-  async ensureClient(): Promise<Client> {
-    if (!this.state.origin) throw new ServiceError("address", "Set lodge's address first");
+  // redirect URI are both the same; otherwise it registers again. It is bound
+  // to the origin and epoch of the operation that asked.
+  async ensureClient(origin = this.state.origin, epoch = this.epoch): Promise<Client> {
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
     const redirectUri = this.api.identity.getRedirectURL();
     const existing = this.state.client;
-    if (existing && existing.origin === this.state.origin && existing.redirectUri === redirectUri) {
+    if (existing && existing.origin === origin && existing.redirectUri === redirectUri) {
       return existing;
     }
-    const response = await this.fetch(`${this.state.origin}/oauth/register`, {
+    const response = await this.fetch(`${origin}/oauth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
@@ -146,6 +163,7 @@ export class ExtensionService {
       }),
     });
     const text = await response.text();
+    this.assertCurrent(origin, epoch);
     if (response.status !== 201) {
       throw new ServiceError("register-failed", text.trim() || `register answered ${response.status}`, response.status);
     }
@@ -158,7 +176,8 @@ export class ExtensionService {
     if (!isRecord(body) || typeof body.client_id !== "string" || body.client_id === "") {
       throw new ServiceError("register-failed", "register answered no client_id", response.status);
     }
-    const client: Client = { id: body.client_id, redirectUri, origin: this.state.origin };
+    this.assertCurrent(origin, epoch);
+    const client: Client = { id: body.client_id, redirectUri, origin };
     this.state.client = client;
     this.state.redirectUri = redirectUri;
     await this.persist();
@@ -168,20 +187,25 @@ export class ExtensionService {
   // connect runs the setup steps up to sign-in. An invalid_client at the
   // token step clears the client, and setup registers once more.
   async connect(): Promise<{ step: string }> {
-    if (!this.state.origin) throw new ServiceError("address", "Set lodge's address first");
+    const origin = this.state.origin;
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
+    const epoch = this.epoch;
     if (!(await this.hasPermission())) {
       throw new ServiceError("needs-permission", "Needs permission for lodge");
     }
+    this.assertCurrent(origin, epoch);
     if (this.state.tokens) return { step: setupStep(this.state) };
     let retried = false;
     for (;;) {
-      const client = await this.ensureClient();
+      const client = await this.ensureClient(origin, epoch);
       try {
-        await this.signIn(client);
+        await this.signIn(client, origin, epoch);
+        this.assertCurrent(origin, epoch);
         return { step: setupStep(this.state) };
       } catch (error) {
         if (error instanceof ServiceError && error.code === "invalid-client" && !retried) {
           retried = true;
+          this.assertCurrent(origin, epoch);
           this.state.client = undefined;
           this.state.redirectUri = undefined;
           await this.persist();
@@ -194,12 +218,12 @@ export class ExtensionService {
 
   // signIn runs the web-auth flow with a fresh state and PKCE verifier, and
   // checks `state` before it swaps the code. A mismatch sends no token request.
-  async signIn(client: Client): Promise<void> {
-    if (!this.state.origin) throw new ServiceError("address", "Set lodge's address first");
+  async signIn(client: Client, origin = this.state.origin, epoch = this.epoch): Promise<void> {
+    if (!origin) throw new ServiceError("address", "Set lodge's address first");
     const verifier = randomToken(32);
     const challenge = await s256(verifier);
     const stateParam = randomToken(16);
-    const authorize = new URL("/oauth/authorize", this.state.origin);
+    const authorize = new URL("/oauth/authorize", origin);
     authorize.searchParams.set("response_type", "code");
     authorize.searchParams.set("client_id", client.id);
     authorize.searchParams.set("redirect_uri", client.redirectUri);
@@ -221,6 +245,7 @@ export class ExtensionService {
     if (back.searchParams.get("state") !== stateParam) {
       throw new ServiceError("state-mismatch", "state mismatch: the code is refused");
     }
+    this.assertCurrent(origin, epoch);
 
     const response = await this.postForm("/oauth/token", {
       grant_type: "authorization_code",
@@ -241,6 +266,7 @@ export class ExtensionService {
     if (typeof body.access_token !== "string" || typeof body.refresh_token !== "string") {
       throw new ServiceError("token-failed", "the token reply is missing a token", response.status);
     }
+    this.assertCurrent(origin, epoch);
     this.state.tokens = {
       access: body.access_token,
       refresh: body.refresh_token,
@@ -271,13 +297,16 @@ export class ExtensionService {
 
   private async doRefresh(): Promise<Tokens> {
     const tokens = this.state.tokens;
-    if (!tokens?.refresh) throw new ServiceError("signin-required", "Sign in again");
+    const origin = this.state.origin;
+    const epoch = this.epoch;
+    if (!tokens?.refresh || !origin) throw new ServiceError("signin-required", "Sign in again");
     const response = await this.postForm("/oauth/token", {
       grant_type: "refresh_token",
       refresh_token: tokens.refresh,
       client_id: this.state.client?.id ?? "",
     });
     const text = await response.text();
+    this.assertCurrent(origin, epoch, tokens.refresh);
     if (response.status !== 200) {
       await this.clearTokens();
       throw new ServiceError("refresh-refused", "lodge refused the refresh", response.status);
@@ -287,6 +316,7 @@ export class ExtensionService {
       await this.clearTokens();
       throw new ServiceError("refresh-refused", "the refresh reply is missing an access token", response.status);
     }
+    this.assertCurrent(origin, epoch, tokens.refresh);
     const next: Tokens = {
       access: body.access_token,
       refresh: typeof body.refresh_token === "string" ? body.refresh_token : tokens.refresh,
@@ -301,6 +331,7 @@ export class ExtensionService {
   // signOut revokes the refresh token, then clears the local state whether or
   // not the call worked. It keeps the address and the client.
   async signOut(): Promise<{ revokeFailed: boolean }> {
+    const epoch = ++this.epoch;
     const tokens = this.state.tokens;
     let revokeFailed = false;
     if (tokens?.refresh) {
@@ -316,6 +347,7 @@ export class ExtensionService {
         revokeFailed = true;
       }
     }
+    if (this.epoch !== epoch) return { revokeFailed };
     this.state.tokens = undefined;
     this.state.request = undefined;
     this.state.tools = undefined;

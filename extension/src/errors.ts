@@ -12,7 +12,8 @@ export type ServiceErrorCode =
   | "refresh-refused"
   | "session-failed"
   | "not-sure"
-  | "gateway";
+  | "gateway"
+  | "stale";
 
 export class ServiceError extends Error {
   readonly code: ServiceErrorCode;

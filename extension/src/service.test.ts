@@ -244,3 +244,96 @@ describe("setup connection", () => {
     await expect(service.connect()).rejects.toMatchObject({ code: "needs-permission" });
   });
 });
+
+describe("connection changes while an operation is in flight", () => {
+  function deferredBrowser(): { browser: FakeBrowser; started: Promise<void>; finish: () => void } {
+    const browser = new FakeBrowser();
+    let markStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let finish: () => void = () => undefined;
+    browser.authFlow = (url) =>
+      new Promise((resolve) => {
+        finish = () => resolve(`${REDIRECT}?code=test-code&state=${new URL(url).searchParams.get("state") ?? ""}`);
+        markStarted();
+      });
+    return { browser, started, finish: () => finish() };
+  }
+
+  it("discards a sign-in that finishes after Sign out", async () => {
+    const { browser, started, finish } = deferredBrowser();
+    const { service } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-1" });
+      if (call.url.endsWith("/oauth/token")) {
+        return jsonResponse(200, { access_token: "a", refresh_token: "r", expires_in: 3600 });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    await service.setAddress(ORIGIN);
+
+    const connecting = service.connect();
+    await started;
+    const out = await service.signOut();
+    expect(out.revokeFailed).toBe(false);
+    finish();
+
+    await expect(connecting).rejects.toMatchObject({ code: "stale" });
+    expect(service.current.tokens).toBeUndefined();
+    expect(service.current.origin).toBe(ORIGIN);
+  });
+
+  it("discards a sign-in that finishes after the address changed", async () => {
+    const { browser, started, finish } = deferredBrowser();
+    const { service } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-1" });
+      if (call.url.endsWith("/oauth/token")) {
+        return jsonResponse(200, { access_token: "a", refresh_token: "r", expires_in: 3600 });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    await service.setAddress(ORIGIN);
+
+    const connecting = service.connect();
+    await started;
+    await service.setAddress("https://other.example.com");
+    finish();
+
+    await expect(connecting).rejects.toMatchObject({ code: "stale" });
+    expect(service.current.origin).toBe("https://other.example.com");
+    expect(service.current.tokens).toBeUndefined();
+    expect(service.current.client).toBeUndefined();
+  });
+
+  it("discards a refresh that finishes after Sign out", async () => {
+    const browser = new FakeBrowser();
+    let finish: () => void = () => undefined;
+    let markStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const { service } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/token")) {
+        return new Promise((resolve) => {
+          finish = () => resolve(jsonResponse(200, { access_token: "new", refresh_token: "new-r", expires_in: 3600 }));
+          markStarted();
+        });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    service.current.origin = ORIGIN;
+    service.current.client = CLIENT;
+    service.current.tokens = { access: "old", refresh: "old-r", expiresAt: 1_000_000 };
+
+    const refreshing = service.accessToken();
+    await started;
+    await service.signOut();
+    finish();
+
+    await expect(refreshing).rejects.toMatchObject({ code: "stale" });
+    expect(service.current.tokens).toBeUndefined();
+  });
+});

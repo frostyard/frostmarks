@@ -1,4 +1,5 @@
 import { browserApi } from "./browser";
+import { requestHostPermission } from "./permission";
 import { isRecord } from "./state";
 
 // The options page runs setup through the background and shows its state.
@@ -52,6 +53,16 @@ async function refresh(): Promise<void> {
 }
 
 connect.addEventListener("click", () => {
+  // The permission call must happen synchronously inside this user action:
+  // Firefox opens its prompt only in that window. The address is read with the
+  // same rule as the background before anything is awaited.
+  let permission: ReturnType<typeof requestHostPermission>;
+  try {
+    permission = requestHostPermission(api, address.value);
+  } catch (error) {
+    show(error instanceof Error ? error.message : String(error));
+    return;
+  }
   void (async () => {
     connect.disabled = true;
     try {
@@ -60,8 +71,7 @@ connect.addEventListener("click", () => {
         render(addressReply);
         return;
       }
-      const permission = await send("requestPermission");
-      if (!permission.granted) {
+      if (!(await permission.granted)) {
         show("Needs permission for lodge");
         return;
       }

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Ask for lodge's host permission synchronously inside the options page's Connect user action, before any await: Firefox opens its prompt only in that window. Validate the address with the same rule as the background and ask for the scheme and host without a port.",
+  "evidence": "owner correction on ticket d1203-16, slice A, point 1, 2026-12-03",
+  "promoted_to": "extension/src/permission.ts"
+}
