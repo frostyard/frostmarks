@@ -128,7 +128,7 @@ describe("the client check after a closed sign-in", () => {
     expect(checks).toBe(0);
   });
 
-  it("a client check result after the address changed is discarded", async () => {
+  it("a client check result after the address or client changed is discarded", async () => {
     let registers = 0;
     let finish: () => void = () => undefined;
     let markStarted: () => void = () => undefined;
@@ -160,6 +160,35 @@ describe("the client check after a closed sign-in", () => {
     expect(service.current.origin).toBe("https://other.example.com");
     expect(service.current.client).toBeUndefined();
     expect(registers).toBe(0);
+
+    let registers2 = 0;
+    let finish2: () => void = () => undefined;
+    let markStarted2: () => void = () => undefined;
+    const started2 = new Promise<void>((resolve) => {
+      markStarted2 = resolve;
+    });
+    const second = await serviceWith((call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        registers2 += 1;
+        return jsonResponse(201, { client_id: "replacement" });
+      }
+      if (bodyOf(call).includes("frostmarks-client-check")) {
+        return new Promise((resolve) => {
+          finish2 = () => resolve(jsonResponse(401, { error: "invalid_client" }));
+          markStarted2();
+        });
+      }
+      return jsonResponse(404, {});
+    });
+    closed(second.browser);
+    const connecting2 = second.service.connect();
+    await started2;
+    second.service.current.client = { ...CLIENT, id: "other-client", registeredAt: 1, everBound: true };
+    finish2();
+
+    await expect(connecting2).rejects.toMatchObject({ code: "signin-cancelled" });
+    expect(second.service.current.client?.id).toBe("other-client");
+    expect(registers2).toBe(0);
   });
 
   it("registering again opens no second sign-in window", async () => {
