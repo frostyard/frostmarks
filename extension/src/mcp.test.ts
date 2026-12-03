@@ -281,6 +281,29 @@ describe("the MCP session's connection", () => {
 
     expect(initializeCalls).toBe(2);
   });
+  it("forgets the session when the address changes", async () => {
+    let initializeCalls = 0;
+    const { service } = await serviceWith((call) => {
+      const rpc = rpcCall(call);
+      if (rpc.method === "initialize") {
+        initializeCalls += 1;
+        return jsonResponse(200, mcpResult(1, { serverInfo: { name: "lodge" } }), {
+          "Mcp-Session-Id": `session-${initializeCalls}`,
+        });
+      }
+      if (rpc.method === "notifications/initialized") return textResponse(202, "");
+      if (rpc.method === "tools/list") return jsonResponse(200, mcpResult(2, tools([READ_TOOL])));
+      return jsonResponse(500, {});
+    });
+    await service.listTools();
+    expect(initializeCalls).toBe(1);
+
+    await service.setAddress("https://other.example.com");
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+    await service.initialize();
+
+    expect(initializeCalls).toBe(2);
+  });
   it("leaves no session when the initialized notification fails", async () => {
     let initializeCalls = 0;
     const { service } = await serviceWith((call) => {
