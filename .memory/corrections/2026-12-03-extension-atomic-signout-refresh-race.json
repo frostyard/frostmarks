@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A refresh that rotates the token pair while a serialized Sign out or address change awaits revoke must not preserve those rotated credentials: the transition clears the current tokens after the revoke and before the new origin is stored, while still revoking the captured refresh token on its original origin.",
+  "evidence": "round 2 independent review on ticket d1203-16, slice 2 regression, 2026-12-03",
+  "promoted_to": "extension/src/service.test.ts"
+}

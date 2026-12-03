@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Bind a registration, sign-in or refresh to the origin and connection epoch it started with, and discard its client or token write after Sign out or an address switch; a serialized refresh stays single-flight, and a stale result is an observable error.",
+  "evidence": "owner correction on ticket d1203-16, slice A, point 2, 2026-12-03",
+  "promoted_to": "extension/src/service.ts"
+}

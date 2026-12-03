@@ -1,15 +1,64 @@
 import { browserApi } from "./browser";
+import { ServiceError } from "./errors";
+import { ExtensionService } from "./service";
+import { isRecord } from "./state";
 
-// The scaffold's background is deliberately inert: setup, credentials and the
-// MCP client arrive in later slices. It answers so a message gets an honest
-// "not built yet" instead of a closed port.
+// The background is the only part of the extension that talks to lodge. It
+// holds the setup state, the tokens and (later) the MCP session, and answers
+// the options page's messages.
 const api = browserApi();
+const service = new ExtensionService({ api });
+let loading: Promise<void> | null = null;
 
-api.runtime.onMessage.addListener((_message, _sender, sendResponse) => {
-  sendResponse({
-    ok: false,
-    code: "not-implemented",
-    message: "Extension setup is not part of this build yet",
-  });
+function ready(): Promise<void> {
+  loading ??= service.load().then(() => undefined);
+  return loading;
+}
+
+function failure(error: unknown): { ok: false; code: string; message: string } {
+  if (error instanceof ServiceError) return { ok: false, code: error.code, message: error.message };
+  return { ok: false, code: "error", message: error instanceof Error ? error.message : String(error) };
+}
+
+async function snapshot() {
+  return {
+    state: service.current,
+    step: service.step,
+    permission: await service.hasPermission(),
+  };
+}
+
+async function handle(raw: unknown): Promise<unknown> {
+  await ready();
+  if (!isRecord(raw) || typeof raw.op !== "string") {
+    return { ok: false, code: "message", message: "no operation" };
+  }
+  try {
+    switch (raw.op) {
+      case "load":
+        return { ok: true, ...(await snapshot()) };
+      case "setAddress": {
+        if (typeof raw.address !== "string") return { ok: false, code: "address", message: "no address" };
+        const result = await service.setAddress(raw.address);
+        return { ok: true, ...result, ...(await snapshot()) };
+      }
+      case "permission":
+        return { ok: true, granted: await service.hasPermission() };
+      case "requestPermission":
+        return { ok: true, granted: await service.requestPermission() };
+      case "connect":
+        return { ok: true, ...(await service.connect()), ...(await snapshot()) };
+      case "signOut":
+        return { ok: true, ...(await service.signOut()), ...(await snapshot()) };
+      default:
+        return { ok: false, code: "message", message: `unknown operation ${raw.op}` };
+    }
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  void handle(message).then(sendResponse);
   return true;
 });

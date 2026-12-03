@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Address changes are serialized, and every sign-in, registration and refresh is bound to its origin and connection epoch, so an overlapping change or a deferred revoke can never store credentials for another origin.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 2, A1, 2026-12-03",
+  "promoted_to": "extension/src/service.ts"
+}

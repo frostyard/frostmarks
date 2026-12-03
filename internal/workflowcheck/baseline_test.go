@@ -323,6 +323,36 @@ func TestExtensionSupplyChainRiskPaths(t *testing.T) {
 	}
 }
 
+// TestAuthServiceRiskPath guards the auth service's exact L1 mapping: it runs
+// the OAuth authorization flow and holds the stored credentials, and the why
+// names the permission-checks boundary within the 200-character limit.
+func TestAuthServiceRiskPath(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "risk-paths.json"))
+	if err != nil {
+		t.Fatalf(".github/risk-paths.json: %v", err)
+	}
+	var cfg riskPathFile
+	if err := json.Unmarshal(data, &cfg, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatalf(".github/risk-paths.json: %v", err)
+	}
+	for _, entry := range cfg.Paths {
+		if entry.Glob != "extension/src/service.ts" {
+			continue
+		}
+		if entry.Level != "L1" {
+			t.Errorf("extension/src/service.ts is %s, want L1", entry.Level)
+		}
+		if !strings.HasPrefix(entry.Why, "permission-checks:") {
+			t.Errorf("why %q does not name permission-checks", entry.Why)
+		}
+		if len(entry.Why) > 200 {
+			t.Errorf("why is %d characters, want at most 200", len(entry.Why))
+		}
+		return
+	}
+	t.Error("extension/src/service.ts has no risk path")
+}
+
 // TestRiskPathProblems checks the validation of frostyard/core
 // docs/specs/risk-paths.md (rules B and C, ADR-0078) on in-memory lists.
 func TestRiskPathProblems(t *testing.T) {

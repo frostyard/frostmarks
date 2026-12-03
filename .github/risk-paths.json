@@ -153,6 +153,11 @@
       "why": "supply-chain: pnpm's install rules for the browser extension, the build scripts that it allows"
     },
     {
+      "glob": "extension/src/service.ts",
+      "level": "L1",
+      "why": "permission-checks: auth, the OAuth authorization flow and the stored access and refresh credentials"
+    },
+    {
       "glob": "buf.yaml",
       "level": "L1",
       "why": "supply-chain: supply chain, the buf workspace and its lint rules"

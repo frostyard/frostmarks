@@ -1,7 +1,7 @@
 // Build the 2 unsigned extension targets into build/extension/{firefox,chromium}/.
 // The version is the release's X.Y.Z; an unreleased build keeps the package's
-// 0.0.0 until a release step sets EXTENSION_VERSION.
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+// 0.0.0 until the release step sets EXTENSION_VERSION.
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -37,4 +37,6 @@ for (const target of ["firefox", "chromium"]) {
   const manifest = JSON.parse(await readFile(resolve(root, `manifests/manifest.${target}.json`), "utf8"));
   manifest.version = version;
   await writeFile(resolve(outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await cp(resolve(root, "src/options.html"), resolve(outDir, "options.html"));
+  await bundle("src/options.ts", "options.js", outDir);
 }

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Retire a registration only when this extension knows it registered the client more than lodge's 24-hour window ago and no sign-in ever bound it; keep established clients, normal cancellation and restart, and register again once on expiry.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 2, A3, 2026-12-03",
+  "promoted_to": "extension/src/service.test.ts"
+}
