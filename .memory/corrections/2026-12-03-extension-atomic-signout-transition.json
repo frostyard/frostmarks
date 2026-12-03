@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A direct Sign out shares the address chain with an address change: the old refresh token is revoked on its original origin, the epoch advances once, and the old credentials are cleared before the new origin is stored, so neither operation can leave them paired with another origin.",
+  "evidence": "round 2 independent review on ticket d1203-16, slice 2, blocker 1, 2026-12-03",
+  "promoted_to": "extension/src/service.test.ts"
+}

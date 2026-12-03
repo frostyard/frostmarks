@@ -129,7 +129,7 @@ export class ExtensionService {
     const previous = this.state.origin;
     let permissionRemoved = false;
     if (previous && previous !== origin) {
-      await this.signOut();
+      await this.doSignOut();
       this.state.client = undefined;
       this.state.redirectUri = undefined;
       if (!sameHost(previous, origin)) {
@@ -363,14 +363,26 @@ export class ExtensionService {
   }
 
   // signOut revokes the refresh token, then clears the local state whether or
-  // not the call worked. It keeps the address and the client.
-  async signOut(): Promise<{ revokeFailed: boolean }> {
-    const epoch = ++this.epoch;
+  // not the call worked. It keeps the address and the client. It shares the
+  // address chain, so a direct Sign out cannot advance the epoch while an
+  // address change is revoking.
+  signOut(): Promise<{ revokeFailed: boolean }> {
+    const run = this.addressChain.then(() => this.doSignOut());
+    this.addressChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async doSignOut(): Promise<{ revokeFailed: boolean }> {
+    const origin = this.state.origin;
     const tokens = this.state.tokens;
+    this.epoch += 1;
     let revokeFailed = false;
-    if (tokens?.refresh) {
+    if (origin && tokens?.refresh) {
       try {
-        const response = await this.postForm(this.state.origin ?? "", "/oauth/revoke", {
+        const response = await this.postForm(origin, "/oauth/revoke", {
           token: tokens.refresh,
           token_type_hint: "refresh_token",
           client_id: this.state.client?.id ?? "",
@@ -381,7 +393,8 @@ export class ExtensionService {
         revokeFailed = true;
       }
     }
-    if (this.epoch !== epoch) return { revokeFailed };
+    // A sign-in that completed during the revoke keeps its new tokens.
+    if (this.state.tokens?.refresh !== tokens?.refresh) return { revokeFailed };
     this.state.tokens = undefined;
     this.state.request = undefined;
     this.state.tools = undefined;

@@ -463,3 +463,46 @@ describe("the OAuth permission gate", () => {
     expect(http.calls.filter((call) => call.url.endsWith("/oauth/register"))).toHaveLength(1);
   });
 });
+
+describe("a direct Sign out during an address change", () => {
+  it("clears the old credentials before the new origin can be used", async () => {
+    const browser = new FakeBrowser();
+    const revokes: Array<() => void> = [];
+    let markRevoke: () => void = () => undefined;
+    const revokeStarted = new Promise<void>((resolve) => {
+      markRevoke = resolve;
+    });
+    const { service, http } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/revoke")) {
+        return new Promise((resolve) => {
+          revokes.push(() => resolve(jsonResponse(200, {})));
+          markRevoke();
+        });
+      }
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-b" });
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    await service.setAddress(ORIGIN);
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+    service.current.client = { id: "old", redirectUri: REDIRECT, origin: ORIGIN };
+
+    const moving = service.setAddress("https://b.example.com");
+    await revokeStarted;
+    const signingOut = service.signOut();
+    revokes[0]?.();
+    await moving;
+
+    // The new origin is usable only after the old credentials are gone.
+    expect(service.current.origin).toBe("https://b.example.com");
+    expect(service.current.tokens).toBeUndefined();
+    expect(service.current.client).toBeUndefined();
+
+    for (const finish of revokes.slice(1)) finish();
+    await signingOut;
+    expect(http.calls.some((call) => call.url === `${ORIGIN}/oauth/revoke`)).toBe(true);
+    const client = await service.ensureClient();
+    expect(client.origin).toBe("https://b.example.com");
+    expect(http.calls.some((call) => call.url === "https://b.example.com/oauth/register")).toBe(true);
+  });
+});
