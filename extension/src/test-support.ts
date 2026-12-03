@@ -1,11 +1,9 @@
 import type { BrowserApi, PermissionsRequest, StorageArea } from "./browser";
 import type { FetchLike, HttpResponse } from "./service";
-
 export class FakeStorageArea implements StorageArea {
   readonly data: Record<string, unknown> = {};
   readonly writes: Record<string, unknown>[] = [];
   readonly removals: string[] = [];
-
   async get(keys: string | string[] | null): Promise<Record<string, unknown>> {
     const wanted = keys === null ? Object.keys(this.data) : typeof keys === "string" ? [keys] : keys;
     const got: Record<string, unknown> = {};
@@ -14,19 +12,16 @@ export class FakeStorageArea implements StorageArea {
     }
     return got;
   }
-
   async set(items: Record<string, unknown>): Promise<void> {
     this.writes.push(structuredClone(items));
     for (const [key, value] of Object.entries(items)) this.data[key] = structuredClone(value);
   }
-
   async remove(keys: string | string[]): Promise<void> {
     const list = typeof keys === "string" ? [keys] : keys;
     this.removals.push(...list);
     for (const key of list) delete this.data[key];
   }
 }
-
 export class FakeBrowser implements BrowserApi {
   readonly storage = { local: new FakeStorageArea() };
   granted = true;
@@ -36,7 +31,6 @@ export class FakeBrowser implements BrowserApi {
   authFlow: (url: string) => Promise<string | undefined>;
   readonly openedTabs: string[] = [];
   readonly listeners: unknown[] = [];
-
   readonly permissions = {
     contains: async (_request: PermissionsRequest): Promise<boolean> => this.granted,
     request: async (_request: PermissionsRequest): Promise<boolean> => {
@@ -48,19 +42,16 @@ export class FakeBrowser implements BrowserApi {
       return true;
     },
   };
-
   readonly identity = {
     getRedirectURL: (): string => this.redirectUri,
     launchWebAuthFlow: (details: { url: string }): Promise<string | undefined> => this.authFlow(details.url),
   };
-
   readonly tabs = {
     create: async (properties: { url: string }): Promise<unknown> => {
       this.openedTabs.push(properties.url);
       return { id: this.openedTabs.length };
     },
   };
-
   readonly runtime = {
     getURL: (path: string): string => `moz-extension://fixed/${path}`,
     onMessage: {
@@ -70,7 +61,6 @@ export class FakeBrowser implements BrowserApi {
     },
     sendMessage: async (): Promise<unknown> => undefined,
   };
-
   constructor() {
     // A browser's web-auth flow echoes the request's state in its redirect.
     this.authFlow = async (url: string) => {
@@ -79,17 +69,14 @@ export class FakeBrowser implements BrowserApi {
     };
   }
 }
-
 export interface RecordedCall {
   url: string;
   init?: RequestInit;
   body?: string;
 }
-
 export function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): HttpResponse {
   return textResponse(status, JSON.stringify(body), headers);
 }
-
 export function textResponse(status: number, text: string, headers: Record<string, string> = {}): HttpResponse {
   const lowered = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
   return {
@@ -98,7 +85,6 @@ export function textResponse(status: number, text: string, headers: Record<strin
     text: async () => text,
   };
 }
-
 export function fakeFetch(handler: (call: RecordedCall) => Promise<HttpResponse> | HttpResponse): {
   fetch: FetchLike;
   calls: RecordedCall[];
