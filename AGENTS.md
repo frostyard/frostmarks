@@ -223,7 +223,8 @@ The repository follows core's baseline (frostyard/core ADR-0071, its spec
   because a later task adds those paths. A release workflow, install script,
   unit or credential store joins the list in the pull request that adds it.
 - `.github/dependabot.yml` (B13, core ADR-0089): exactly 1 entry for each
-  ecosystem: `github-actions` at `/`, `gomod` at `/`, and `npm` at `/web`.
+  ecosystem: `github-actions` at `/`, `gomod` at `/`, and `npm` at `/web`
+  and `/extension`.
   Each schedule has only `interval: monthly`. A new manifest joins its
   ecosystem's entry in `directories`. A new ecosystem gets an entry.
   Each entry has exactly 1 `patterns: ["*"]` group, no `group-by`, and no

@@ -4,7 +4,7 @@ import { hostPattern, lodgeOrigin, sameHost } from "./address";
 // Golden pairs for the design's address rules: the stored origin keeps its
 // port, and the requested match pattern is the scheme and host without one.
 describe("lodge's address", () => {
-  it("stores the exact origin and asks for a portless permission pattern", () => {
+  it("the host permission pattern has no port and the stored origin keeps it", () => {
     const cases = [
       ["https://lodge.example.com", "https://lodge.example.com", "https://lodge.example.com/*"],
       ["https://lodge.example.com:8443", "https://lodge.example.com:8443", "https://lodge.example.com/*"],

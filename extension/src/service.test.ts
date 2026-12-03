@@ -167,7 +167,7 @@ describe("sign out", () => {
   });
 });
 describe("address changes", () => {
-  it("signs out but keeps the host permission for a new port on the same host", async () => {
+  it("a new port on the same host keeps the permission", async () => {
     const browser = new FakeBrowser();
     const { service } = serviceWith(browser, () => jsonResponse(200, {}));
     await service.load();
@@ -176,6 +176,7 @@ describe("address changes", () => {
     const result = await service.setAddress("https://lodge.example.com:9443");
     expect(result.permissionRemoved).toBe(false);
     expect(browser.permissionRemovals).toHaveLength(0);
+    expect(await service.hasPermission()).toBe(true);
     expect(service.current.origin).toBe("https://lodge.example.com:9443");
     expect(service.current.tokens).toBeUndefined();
     expect(service.current.client).toBeUndefined();
