@@ -1,4 +1,4 @@
-import type { BrowserApi, PermissionsRequest, StorageArea } from "./browser";
+import type { BrowserApi, PermissionsRequest, StorageArea, TabInfo } from "./browser";
 import type { FetchLike, HttpResponse } from "./service";
 export class FakeStorageArea implements StorageArea {
   readonly data: Record<string, unknown> = {};
@@ -30,6 +30,8 @@ export class FakeBrowser implements BrowserApi {
   redirectUri = "https://abcdefghijklmnop.chromiumapp.org/";
   authFlow: (url: string) => Promise<string | undefined>;
   readonly openedTabs: string[] = [];
+  // queriedTabs is the active tab the popup reads.
+  queriedTabs: TabInfo[] = [];
   readonly listeners: unknown[] = [];
   readonly permissions = {
     contains: async (_request: PermissionsRequest): Promise<boolean> => this.granted,
@@ -51,6 +53,7 @@ export class FakeBrowser implements BrowserApi {
       this.openedTabs.push(properties.url);
       return { id: this.openedTabs.length };
     },
+    query: async (_query: { active?: boolean; currentWindow?: boolean }): Promise<TabInfo[]> => this.queriedTabs,
   };
   readonly runtime = {
     getURL: (path: string): string => `moz-extension://fixed/${path}`,

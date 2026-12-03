@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Save to frostmarks</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 14px/1.5 system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        min-width: 20rem;
+        padding: 0.75rem;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.25rem;
+      }
+      input,
+      select {
+        box-sizing: border-box;
+        font: inherit;
+        padding: 0.35rem;
+        width: 100%;
+      }
+      select {
+        margin-top: 0.25rem;
+      }
+      #url {
+        color: GrayText;
+        margin: 0.25rem 0 0.75rem;
+        overflow-wrap: anywhere;
+      }
+      #save {
+        font: inherit;
+        margin-top: 0.75rem;
+        padding: 0.4rem 1rem;
+        width: 100%;
+      }
+      #result {
+        font-weight: 600;
+        margin: 0.75rem 0 0;
+      }
+      #note {
+        margin: 0.75rem 0 0;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <label for="title">Title</label>
+    <input id="title" type="text" autocomplete="off" spellcheck="false" />
+    <p id="url"></p>
+    <label for="folder">Folder</label>
+    <select id="folder"></select>
+    <button id="save" type="button" disabled>Save</button>
+    <p id="note"></p>
+    <p id="result" role="status"></p>
+    <script src="popup.js"></script>
+  </body>
+</html>

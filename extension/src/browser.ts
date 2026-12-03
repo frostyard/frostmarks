@@ -11,6 +11,11 @@ export interface PermissionsRequest {
   permissions?: string[];
 }
 
+export interface TabInfo {
+  url?: string;
+  title?: string;
+}
+
 export interface BrowserApi {
   storage: { local: StorageArea };
   permissions: {
@@ -22,7 +27,12 @@ export interface BrowserApi {
     getRedirectURL(): string;
     launchWebAuthFlow(details: { url: string; interactive?: boolean }): Promise<string | undefined>;
   };
-  tabs: { create(properties: { url: string }): Promise<unknown> };
+  tabs: {
+    create(properties: { url: string }): Promise<unknown>;
+    // The popup reads only the active tab's URL and title, which the user's
+    // click grants through the activeTab permission.
+    query(query: { active?: boolean; currentWindow?: boolean }): Promise<TabInfo[]>;
+  };
   runtime: {
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;

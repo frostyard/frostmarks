@@ -78,6 +78,25 @@ function mcpResult(body: unknown): unknown {
   return body.result;
 }
 
+// toolRefusal reads an MCP tool result that ran and failed: the app's text,
+// such as already_exists or insufficient_scope, is what the popup shows.
+function toolRefusal(result: unknown): string | undefined {
+  if (!isRecord(result) || result.isError !== true) return undefined;
+  const content = Array.isArray(result.content) ? result.content : [];
+  const texts = content
+    .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : undefined))
+    .filter((text): text is string => text !== undefined);
+  return texts.join("\n").trim() || "the tool refused the call";
+}
+
+function folderPaths(result: unknown): string[] {
+  const structured = structuredContent(result);
+  const folders = Array.isArray(structured?.folders) ? structured.folders : [];
+  return folders
+    .map((folder) => (isRecord(folder) && typeof folder.path === "string" ? folder.path : undefined))
+    .filter((path): path is string => path !== undefined);
+}
+
 function structuredContent(result: unknown): Record<string, unknown> | undefined {
   if (!isRecord(result)) return undefined;
   const structured = result.structuredContent;
@@ -677,9 +696,51 @@ export class ExtensionService {
   }
 
   // callTool calls one tool on the gateway. A connection that fails after the
-  // request was sent is not retried, because the app may have run it.
+  // request was sent is not retried, because the app may have run it. A tool
+  // that ran and refused the call reports the app's own text.
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    return this.mcpRpc("tools/call", { name, arguments: args });
+    const result = await this.mcpRpc("tools/call", { name, arguments: args });
+    const refusal = toolRefusal(result);
+    if (refusal !== undefined) throw new ServiceError("tool", refusal);
+    return result;
+  }
+
+  // listFolders reads every folder under / for the popup's picker.
+  async listFolders(): Promise<string[]> {
+    const paths = folderPaths(await this.callTool("marks_list_folders", { folder: "/", recursive: true }));
+    return paths.includes("/") ? paths : ["/", ...paths];
+  }
+
+  // createBookmark saves one tab. The folder becomes the popup's start next
+  // time, saved only after the app accepted the bookmark.
+  async createBookmark(input: { url: string; title: string; folder: string }): Promise<string> {
+    await this.callTool("marks_create_bookmark", {
+      url: input.url,
+      title: input.title,
+      folder: input.folder,
+    });
+    this.state.lastFolder = input.folder;
+    await this.persist();
+    return input.folder;
+  }
+
+  // popupState is what the popup needs before a save: whether the sign-in and
+  // the host permission are in place, the approvals, and the last folder. The
+  // tools are read once, fresh; a failed read keeps the cached list.
+  async popupState(): Promise<{ signedIn: boolean; permission: boolean; tools: string[]; lastFolder?: string }> {
+    const lastFolder = this.state.lastFolder;
+    const cached = this.state.tools ?? [];
+    if (!this.state.tokens) return { signedIn: false, permission: false, tools: cached, lastFolder };
+    if (!(await this.hasPermission())) {
+      return { signedIn: true, permission: false, tools: cached, lastFolder };
+    }
+    let tools = cached;
+    try {
+      tools = await this.listTools();
+    } catch {
+      tools = this.state.tools ?? cached;
+    }
+    return { signedIn: true, permission: true, tools, lastFolder };
   }
 
   private async mcpPost(message: unknown): Promise<{ status: number; body: unknown }> {

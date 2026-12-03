@@ -36,6 +36,8 @@ export interface ExtensionState {
   tokens?: Tokens;
   request?: AccessRequest;
   tools?: string[];
+  // lastFolder is the folder the popup saved into last, in the local area.
+  lastFolder?: string;
 }
 
 export function emptyState(): ExtensionState {
@@ -77,6 +79,7 @@ export function stateFromStorage(value: unknown): ExtensionState {
   if (Array.isArray(value.tools) && value.tools.every((tool) => typeof tool === "string")) {
     state.tools = [...value.tools];
   }
+  if (typeof value.lastFolder === "string") state.lastFolder = value.lastFolder;
   return state;
 }
 

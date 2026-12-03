@@ -59,6 +59,21 @@ async function handle(raw: unknown): Promise<unknown> {
         return { ok: true, opened: await service.openApproval() };
       case "checkTools":
         return { ok: true, tools: await service.checkTools(), ...(await snapshot()) };
+      case "popup":
+        return { ok: true, ...(await service.popupState()) };
+      case "folders":
+        return { ok: true, folders: await service.listFolders(), lastFolder: service.current.lastFolder };
+      case "saveBookmark": {
+        if (typeof raw.url !== "string" || typeof raw.folder !== "string") {
+          return { ok: false, code: "message", message: "no bookmark" };
+        }
+        const folder = await service.createBookmark({
+          url: raw.url,
+          title: typeof raw.title === "string" ? raw.title : "",
+          folder: raw.folder,
+        });
+        return { ok: true, folder };
+      }
       case "signOut":
         return { ok: true, ...(await service.signOut()), ...(await snapshot()) };
       default:
