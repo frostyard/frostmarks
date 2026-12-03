@@ -10,13 +10,15 @@
     "test": "vitest run",
     "lint": "biome check .",
     "fmt": "biome check --write .",
-    "check": "biome check . && tsc --noEmit && vitest run"
+    "check": "biome check . && tsc --noEmit && vitest run",
+    "lint:web-ext": "web-ext lint --self-hosted --source-dir ../build/extension/firefox"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "happy-dom": "21.0.4",
     "typescript": "7.0.2",
     "vite": "8.4.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "web-ext": "10.8.0"
   }
 }
