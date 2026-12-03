@@ -1,0 +1,246 @@
+import { describe, expect, it } from "vitest";
+import { hostPattern, lodgeOrigin } from "./address";
+import { ServiceError } from "./errors";
+import { ExtensionService } from "./service";
+import { type ExtensionState, STORAGE_KEY, setupStep } from "./state";
+import { FakeBrowser, fakeFetch, jsonResponse } from "./test-support";
+
+const ORIGIN = "https://lodge.example.com:8443";
+const REDIRECT = "https://abcdefghijklmnop.chromiumapp.org/";
+const CLIENT = { id: "client-1", redirectUri: REDIRECT, origin: ORIGIN };
+
+function seeded(patch: Partial<ExtensionState> = {}): ExtensionState {
+  return { version: 1, ...patch };
+}
+
+function serviceWith(browser: FakeBrowser, fetchCalls: Parameters<typeof fakeFetch>[0], now = () => 1_000_000) {
+  const http = fakeFetch(fetchCalls);
+  const service = new ExtensionService({
+    api: browser,
+    fetch: http.fetch,
+    now,
+    clientName: "frostmarks extension (Chromium)",
+  });
+  return { service, http };
+}
+
+describe("setup state", () => {
+  it("resumes at the first step not done", () => {
+    expect(setupStep(seeded())).toBe("address");
+    expect(setupStep(seeded({ origin: ORIGIN }))).toBe("register");
+    expect(setupStep(seeded({ origin: ORIGIN, client: CLIENT }))).toBe("signin");
+    expect(
+      setupStep(
+        seeded({
+          origin: ORIGIN,
+          client: CLIENT,
+          tokens: { access: "a", refresh: "r", expiresAt: 2_000_000 },
+        }),
+      ),
+    ).toBe("access");
+    expect(
+      setupStep(
+        seeded({
+          origin: ORIGIN,
+          client: CLIENT,
+          tokens: { access: "a", refresh: "r", expiresAt: 2_000_000 },
+          request: { url: `${ORIGIN}/approve`, request: "req-1", expires: 2_000_000 },
+        }),
+      ),
+    ).toBe("tools");
+  });
+});
+
+describe("lodge's address", () => {
+  it("refuses http except on 127.0.0.1 and localhost", () => {
+    expect(lodgeOrigin("https://lodge.example.com")).toBe("https://lodge.example.com");
+    expect(lodgeOrigin("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
+    expect(lodgeOrigin("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(() => lodgeOrigin("http://lodge.example.com")).toThrow(/https/);
+    expect(() => lodgeOrigin("http://192.0.2.2:8080")).toThrow(/https/);
+    expect(() => lodgeOrigin("https://lodge.example.com/oauth")).toThrow(/origin/);
+    expect(() => lodgeOrigin("ftp://lodge.example.com")).toThrow(/https/);
+  });
+
+  it("has a host permission pattern with no port while the stored origin keeps it", async () => {
+    const browser = new FakeBrowser();
+    const { service } = serviceWith(browser, () => jsonResponse(500, {}));
+    await service.load();
+    const result = await service.setAddress(ORIGIN);
+    expect(result.origin).toBe("https://lodge.example.com:8443");
+    expect(result.pattern).toBe("https://lodge.example.com/*");
+    expect(hostPattern(ORIGIN)).toBe("https://lodge.example.com/*");
+    expect(service.current.origin).toBe("https://lodge.example.com:8443");
+  });
+});
+
+describe("registration and sign-in", () => {
+  it("reuses a client only for the same origin and redirect URI", async () => {
+    const browser = new FakeBrowser();
+    const { service, http } = serviceWith(browser, () => jsonResponse(201, { client_id: "fresh" }));
+    await service.load();
+    await service.setAddress(ORIGIN);
+    const first = await service.ensureClient();
+    expect(first.id).toBe("fresh");
+
+    // Same origin and redirect URI: no second registration.
+    expect((await service.ensureClient()).id).toBe("fresh");
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/register"))).toHaveLength(1);
+
+    // A changed redirect URI registers again.
+    browser.redirectUri = "https://zyxwvutsrqponml.chromiumapp.org/";
+    const second = await service.ensureClient();
+    expect(second.id).toBe("fresh");
+    expect(second.redirectUri).toBe(browser.redirectUri);
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/register"))).toHaveLength(2);
+  });
+
+  it("clears the client on invalid_client and registers again", async () => {
+    const browser = new FakeBrowser();
+    let tokenCalls = 0;
+    const { service, http } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "new-client" });
+      if (call.url.endsWith("/oauth/token")) {
+        tokenCalls += 1;
+        if (tokenCalls === 1) return jsonResponse(400, { error: "invalid_client" });
+        return jsonResponse(200, { access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    await service.setAddress(ORIGIN);
+    // A client that lodge no longer knows.
+    service.current.client = { id: "stale", redirectUri: REDIRECT, origin: ORIGIN };
+
+    const result = await service.connect();
+
+    expect(result.step).toBe("access");
+    expect(service.current.client?.id).toBe("new-client");
+    expect(service.current.tokens?.access).toBe("access-2");
+    expect(tokenCalls).toBe(2);
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/register"))).toHaveLength(1);
+  });
+
+  it("refuses the code on a state mismatch and sends no token request", async () => {
+    const browser = new FakeBrowser();
+    browser.authFlow = async () => `${REDIRECT}?code=test-code&state=wrong`;
+    const { service, http } = serviceWith(browser, () => jsonResponse(201, { client_id: "client" }));
+    await service.load();
+    await service.setAddress(ORIGIN);
+
+    await expect(service.connect()).rejects.toMatchObject({ code: "state-mismatch" });
+    expect(http.calls.some((call) => call.url.endsWith("/oauth/token"))).toBe(false);
+  });
+});
+
+describe("tokens", () => {
+  it("refreshes once for concurrent calls", async () => {
+    const browser = new FakeBrowser();
+    let tokenCalls = 0;
+    const { service } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/token")) {
+        tokenCalls += 1;
+        return jsonResponse(200, { access_token: "new-access", refresh_token: "new-refresh", expires_in: 3600 });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    service.current.origin = ORIGIN;
+    service.current.client = CLIENT;
+    service.current.tokens = { access: "old", refresh: "old-refresh", expiresAt: 1_000_000 };
+
+    const [first, second] = await Promise.all([service.accessToken(), service.accessToken()]);
+
+    expect(first).toBe("new-access");
+    expect(second).toBe("new-access");
+    expect(tokenCalls).toBe(1);
+  });
+
+  it("writes the rotated pair in one storage write", async () => {
+    const browser = new FakeBrowser();
+    const { service } = serviceWith(browser, () =>
+      jsonResponse(200, { access_token: "new-access", refresh_token: "new-refresh", expires_in: 3600 }),
+    );
+    await service.load();
+    service.current.origin = ORIGIN;
+    service.current.client = CLIENT;
+    service.current.tokens = { access: "old", refresh: "old-refresh", expiresAt: 1_000_000 };
+    await service.setAddress(ORIGIN); // keep a baseline write
+    const before = browser.storage["local"].writes.length;
+
+    await service.refresh();
+
+    expect(browser.storage["local"].writes.length - before).toBe(1);
+    const written = browser.storage["local"].writes.at(-1)?.[STORAGE_KEY] as ExtensionState;
+    expect(written.tokens?.access).toBe("new-access");
+    expect(written.tokens?.refresh).toBe("new-refresh");
+  });
+});
+
+describe("sign out", () => {
+  it("clears the local state when revoke fails", async () => {
+    const browser = new FakeBrowser();
+    const { service } = serviceWith(browser, () => {
+      throw new Error("network down");
+    });
+    await service.load();
+    service.current.origin = ORIGIN;
+    service.current.client = CLIENT;
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+    service.current.request = { url: `${ORIGIN}/approve`, request: "req", expires: 2_000_000 };
+    service.current.tools = ["marks_list_folders"];
+
+    const result = await service.signOut();
+
+    expect(result.revokeFailed).toBe(true);
+    expect(service.current.tokens).toBeUndefined();
+    expect(service.current.request).toBeUndefined();
+    expect(service.current.tools).toBeUndefined();
+    expect(service.current.client?.id).toBe("client-1");
+    expect(service.current.origin).toBe(ORIGIN);
+  });
+});
+
+describe("address changes", () => {
+  it("signs out but keeps the host permission for a new port on the same host", async () => {
+    const browser = new FakeBrowser();
+    const { service } = serviceWith(browser, () => jsonResponse(200, {}));
+    await service.load();
+    await service.setAddress("https://lodge.example.com:8443");
+    service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
+
+    const result = await service.setAddress("https://lodge.example.com:9443");
+
+    expect(result.permissionRemoved).toBe(false);
+    expect(browser.permissionRemovals).toHaveLength(0);
+    expect(service.current.origin).toBe("https://lodge.example.com:9443");
+    expect(service.current.tokens).toBeUndefined();
+    expect(service.current.client).toBeUndefined();
+  });
+});
+
+describe("setup connection", () => {
+  it("reports the first step after a successful sign-in", async () => {
+    const browser = new FakeBrowser();
+    const { service } = serviceWith(browser, (call) => {
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-1" });
+      if (call.url.endsWith("/oauth/token")) {
+        return jsonResponse(200, { access_token: "a", refresh_token: "r", expires_in: 3600 });
+      }
+      return jsonResponse(404, {});
+    });
+    await service.load();
+    await service.setAddress(ORIGIN);
+    await expect(service.connect()).resolves.toEqual({ step: "access" });
+  });
+
+  it("refuses to connect without the host permission", async () => {
+    const browser = new FakeBrowser();
+    browser.granted = false;
+    const { service } = serviceWith(browser, () => jsonResponse(500, {}));
+    await service.load();
+    await service.setAddress(ORIGIN);
+    await expect(service.connect()).rejects.toBeInstanceOf(ServiceError);
+    await expect(service.connect()).rejects.toMatchObject({ code: "needs-permission" });
+  });
+});

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Frostmarks",
+  "version": "0.0.0",
+  "description": "Save the current tab to frostmarks, through lodge.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "identity"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2jiJJAfQJ/9G54kQc3vSpIlbx4EFH9rPAOnFZ3GJQOBdjNbNzZrh+VtRIAgxqyLJ+ItBrz4m0IEjKkY++Nk5V22aayaI09CLXNAPrQsvbg1eQl05C2Y56FslMTflS+59tM2Fr4tGkDWnhhXI+e5r1nX9Rvuw2R5ZPaIKYcX6O7HYhDLvtYhk+CHCeUMzAVhY0WlYgPK2zrsLxfx7Zwza6NiviT+yPR/u2RcwuWfvDiarHqmOL8F4t3nFbaMvvV/0/typMsKX/0zvku+T+9hzJgZ1AzKYtgpNYinhNpoApu12qMJ+f1larz5xRSBQiuMGyD0iZJHPC+SagPNyhdJ11QIDAQAB",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
+}

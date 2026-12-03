@@ -31,7 +31,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: "npm"
-    directory: "/web"
+    directories: ["/web", "/extension"]
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 5
