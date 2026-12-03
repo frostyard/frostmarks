@@ -393,8 +393,6 @@ export class ExtensionService {
         revokeFailed = true;
       }
     }
-    // A sign-in that completed during the revoke keeps its new tokens.
-    if (this.state.tokens?.refresh !== tokens?.refresh) return { revokeFailed };
     this.state.tokens = undefined;
     this.state.request = undefined;
     this.state.tools = undefined;

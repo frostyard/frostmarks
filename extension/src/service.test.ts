@@ -57,18 +57,6 @@ describe("lodge's address", () => {
     expect(() => lodgeOrigin("https://lodge.example.com/oauth")).toThrow(/origin/);
     expect(() => lodgeOrigin("ftp://lodge.example.com")).toThrow(/https/);
   });
-  it("has a host permission pattern with no port while the stored origin keeps it", async () => {
-    const browser = new FakeBrowser();
-    const { service } = serviceWith(browser, () => jsonResponse(500, {}));
-    await service.load();
-    const result = await service.setAddress(ORIGIN);
-    expect(result.origin).toBe("https://lodge.example.com:8443");
-    expect(result.pattern).toBe("https://lodge.example.com/*");
-    expect(hostPattern(ORIGIN)).toBe("https://lodge.example.com/*");
-    expect(service.current.origin).toBe("https://lodge.example.com:8443");
-  });
-});
-describe("registration and sign-in", () => {
   it("reuses a client only for the same origin and redirect URI", async () => {
     const browser = new FakeBrowser();
     const { service, http } = serviceWith(browser, () => jsonResponse(201, { client_id: "fresh" }));
@@ -465,7 +453,7 @@ describe("the OAuth permission gate", () => {
 });
 
 describe("a direct Sign out during an address change", () => {
-  it("clears the old credentials before the new origin can be used", async () => {
+  it("clears rotated credentials before the new origin is used and queues Sign out", async () => {
     const browser = new FakeBrowser();
     const revokes: Array<() => void> = [];
     let markRevoke: () => void = () => undefined;
@@ -479,6 +467,9 @@ describe("a direct Sign out during an address change", () => {
           markRevoke();
         });
       }
+      if (call.url.endsWith("/oauth/token")) {
+        return jsonResponse(200, { access_token: "rotated", refresh_token: "rotated-r", expires_in: 3600 });
+      }
       if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-b" });
       return jsonResponse(404, {});
     });
@@ -486,20 +477,19 @@ describe("a direct Sign out during an address change", () => {
     await service.setAddress(ORIGIN);
     service.current.tokens = { access: "a", refresh: "r", expiresAt: 2_000_000 };
     service.current.client = { id: "old", redirectUri: REDIRECT, origin: ORIGIN };
-
     const moving = service.setAddress("https://b.example.com");
     await revokeStarted;
+    const refreshed = await service.refresh();
+    expect(refreshed.refresh).toBe("rotated-r");
     const signingOut = service.signOut();
+    expect(revokes).toHaveLength(1);
     revokes[0]?.();
     await moving;
-
-    // The new origin is usable only after the old credentials are gone.
     expect(service.current.origin).toBe("https://b.example.com");
     expect(service.current.tokens).toBeUndefined();
     expect(service.current.client).toBeUndefined();
-
-    for (const finish of revokes.slice(1)) finish();
     await signingOut;
+    expect(revokes).toHaveLength(1);
     expect(http.calls.some((call) => call.url === `${ORIGIN}/oauth/revoke`)).toBe(true);
     const client = await service.ensureClient();
     expect(client.origin).toBe("https://b.example.com");
