@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "A successful Connect that replaced the client renders the approved notice before the cached redraw and keeps it on the final render; the real options click path makes one Connect and no requestAccess, and opens no second sign-in window for that outcome.",
+  "evidence": "round 3 behaviour review on ticket d1203-16, options, 2026-12-03",
+  "promoted_to": "extension/src/options.test.ts"
+}
