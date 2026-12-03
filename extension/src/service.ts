@@ -512,6 +512,15 @@ export class ExtensionService {
     return this.listTools();
   }
 
+  // refreshOnOpen is the options page's fresh read on a user's open. Internal
+  // re-renders load the cached state instead, and a new access request never
+  // lists the tools.
+  async refreshOnOpen(): Promise<string[] | undefined> {
+    if (!this.state.origin || !this.state.tokens) return undefined;
+    if (!(await this.hasPermission())) return undefined;
+    return this.listTools();
+  }
+
   // requestAccess asks for marks:read and marks:write on /, keeps the consent
   // link and its expiry, and opens the link in a tab. It never fetches the
   // consent page, and it does not list the tools.

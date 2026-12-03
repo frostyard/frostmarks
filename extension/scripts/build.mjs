@@ -20,7 +20,7 @@ async function bundle(entry, fileName, outDir) {
       outDir,
       emptyOutDir: false,
       minify: false,
-      target: "firefox115",
+      target: "firefox140",
       rollupOptions: {
         input: resolve(root, entry),
         output: { format: "iife", entryFileNames: fileName },
