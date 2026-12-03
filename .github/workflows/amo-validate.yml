@@ -116,6 +116,19 @@ jobs:
           actual="$(sha256sum "$name" | cut -d' ' -f1)"
           test "$actual" = "$digest" || { echo "the archive does not match its sidecar"; exit 1; }
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Check the downloaded artifact's entries
+        run: |
+          set -eu
+          # The download holds exactly the 2 expected regular files: before the
+          # key is in reach, a 3rd entry, a directory or a link is refused.
+          expected="frostmarks-firefox.zip frostmarks-firefox.zip.sha256"
+          entries="$(find dist -mindepth 1 -maxdepth 1 -print | sed 's#^dist/##' | sort)"
+          test "$entries" = "$(printf '%s\n' $expected | sort)" || {
+            echo "the artifact holds entries that are not the 2 expected files:"; printf '%s\n' "$entries"; exit 1; }
+          for name in $expected; do
+            test -f "dist/$name" || { echo "dist/$name is no regular file"; exit 1; }
+            test ! -L "dist/$name" || { echo "dist/$name is a link"; exit 1; }
+          done
       - name: Write the token minter
         run: |
           set -eu
@@ -139,40 +152,48 @@ jobs:
 
           sys.stdout.write(token())
           JWT
-          python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$RUNNER_TEMP/amo-jwt.py"
+          python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$RUNNER_TEMP/amo-jwt.py"
       - name: Upload it for validation, then wait for the result
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           set -eu
+          # This step never enters the downloaded artifact's directory, and every
+          # path it uses is explicit. Its Python runs isolated, with no site
+          # packages and no environment-driven imports, so no file the download
+          # brought can change what it runs.
+          archive="$GITHUB_WORKSPACE/dist/frostmarks-firefox.zip"
+          upload="$RUNNER_TEMP/upload.json"
+          detail="$RUNNER_TEMP/detail.json"
+          verdict="$RUNNER_TEMP/verdict"
+          test -f "$archive" || { echo "the archive is missing"; exit 1; }
           test -n "$AMO_JWT_ISSUER" && test -n "$AMO_JWT_SECRET" || { echo "the AMO secrets are not set"; exit 1; }
-          cd dist
           # 1 fresh token for each request: a new jti, and an exp 60 seconds out.
-          token() { python3 "$RUNNER_TEMP/amo-jwt.py"; }
+          token() { python3 -I "$RUNNER_TEMP/amo-jwt.py"; }
           # Upload Create: channel unlisted, validation only. No version is
           # created, and nothing is signed.
           curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
             -F "channel=unlisted" \
-            -F "upload=@frostmarks-firefox.zip" \
-            "$API/addons/upload/" -o upload.json
-          uuid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["uuid"])' upload.json)"
+            -F "upload=@${archive}" \
+            "$API/addons/upload/" -o "$upload"
+          uuid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["uuid"])' "$upload")"
           test -n "$uuid" || { echo "AMO's Upload Create returned no uuid"; exit 1; }
           for _ in $(seq 1 60); do
             # Upload Detail, until Mozilla's validation has processed the upload.
             curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
-              "$API/addons/upload/${uuid}/" -o detail.json
-            if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("processed") else 1)' detail.json; then
+              "$API/addons/upload/${uuid}/" -o "$detail"
+            if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("processed") else 1)' "$detail"; then
               break
             fi
             sleep 10
           done
-          python3 -c 'import json,sys
+          python3 -I -c 'import json,sys
           state = json.load(open(sys.argv[1]))
           if not state.get("processed"):
               print("AMO did not finish validating the upload")
               sys.exit(1)
-          print("valid" if state.get("valid") else "invalid", file=open(sys.argv[2], "w"))' detail.json verdict
+          print("valid" if state.get("valid") else "invalid", file=open(sys.argv[2], "w"))' "$detail" "$verdict"
       - name: Report the result
         if: always()
         run: |
@@ -182,14 +203,14 @@ jobs:
             echo
             echo "- commit: \`${SHA}\`"
             echo "- archive sha256: \`${{ steps.archive.outputs.digest }}\`"
-            if [ -f dist/detail.json ]; then
+            if [ -f "$RUNNER_TEMP/detail.json" ]; then
               echo "- result:"
               echo
               echo '```json'
-              cat dist/detail.json
+              cat "$RUNNER_TEMP/detail.json"
               echo '```'
             else
               echo "- result: no validation result was read"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          test "$(cat dist/verdict 2>/dev/null)" = valid
+          test "$(cat "$RUNNER_TEMP/verdict" 2>/dev/null)" = valid

@@ -365,6 +365,138 @@ func scriptHolds(scripts []string, want string) bool {
 	return false
 }
 
+// stepIndex returns 1 named step's position in its job.
+func stepIndex(t *testing.T, job *yaml.Node, name string) int {
+	t.Helper()
+	steps := get(job, "steps")
+	if steps == nil {
+		t.Fatal("the job has no steps")
+	}
+	for i, step := range steps.Content {
+		if got := get(step, "name"); got != nil && got.Value == name {
+			return i
+		}
+	}
+	t.Fatalf("the job has no step %q", name)
+	return -1
+}
+
+// TestAMOCredentialStepStaysOutOfTheArtifact checks the validation's
+// secret-holding step: it never enters the downloaded artifact's directory, it
+// names every path outright, it keeps its own files outside the download, its
+// Python runs isolated, and the artifact's entries are refused before the key
+// is in reach.
+func TestAMOCredentialStepStaysOutOfTheArtifact(t *testing.T) {
+	validate := jobs(t, "amo-validate.yml")["validate"]
+	const secretStep = "Upload it for validation, then wait for the result"
+	const entryStep = "Check the downloaded artifact's entries"
+	script := runOf(t, stepByName(t, validate, secretStep))
+	if strings.Contains(script, "cd dist") || strings.Contains(script, "cd \"dist\"") {
+		t.Error("the credential step enters the downloaded artifact's directory")
+	}
+	for _, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "cd ") {
+			t.Errorf("the credential step changes directory: %s", trimmed)
+		}
+		if strings.Contains(trimmed, "python3") && !strings.Contains(trimmed, "python3 -I") {
+			t.Errorf("a Python call is not isolated with -I: %s", trimmed)
+		}
+	}
+	for _, want := range []string{
+		`archive="$GITHUB_WORKSPACE/dist/frostmarks-firefox.zip"`,
+		`upload="$RUNNER_TEMP/upload.json"`,
+		`detail="$RUNNER_TEMP/detail.json"`,
+		`verdict="$RUNNER_TEMP/verdict"`,
+		`-F "upload=@${archive}"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the credential step does not hold %s", want)
+		}
+	}
+	// The entry check runs first, and holds no key.
+	if stepIndex(t, validate, entryStep) > stepIndex(t, validate, secretStep) {
+		t.Error("the artifact's entries are checked after the key is in reach")
+	}
+	for _, step := range get(validate, "steps").Content {
+		name := get(step, "name")
+		if name != nil && name.Value == entryStep && readsAMOSecret(step) {
+			t.Error("the entry check holds the AMO key")
+		}
+	}
+}
+
+// TestAMOArtifactEntriesAreStrict checks the entry check on its own: exactly the
+// 2 expected regular files pass, and a 3rd entry, a directory, a link or a
+// missing file is refused.
+func TestAMOArtifactEntriesAreStrict(t *testing.T) {
+	validate := jobs(t, "amo-validate.yml")["validate"]
+	script := runOf(t, stepByName(t, validate, "Check the downloaded artifact's entries"))
+	const archive = "frostmarks-firefox.zip"
+	const sidecar = "frostmarks-firefox.zip.sha256"
+	cases := []struct {
+		// name names the input.
+		name string
+		// make builds the dist directory.
+		make func(t *testing.T, dist string)
+		// ok is whether the check must pass.
+		ok bool
+	}{
+		{name: "the 2 expected files", ok: true, make: func(t *testing.T, dist string) {
+			writeFile(t, filepath.Join(dist, archive), "archive")
+			writeFile(t, filepath.Join(dist, sidecar), "digest  "+archive+"\n")
+		}},
+		{name: "a 3rd entry", make: func(t *testing.T, dist string) {
+			writeFile(t, filepath.Join(dist, archive), "archive")
+			writeFile(t, filepath.Join(dist, sidecar), "digest  "+archive+"\n")
+			writeFile(t, filepath.Join(dist, "notes.txt"), "from the build\n")
+		}},
+		{name: "a directory", make: func(t *testing.T, dist string) {
+			writeFile(t, filepath.Join(dist, archive), "archive")
+			writeFile(t, filepath.Join(dist, sidecar), "digest  "+archive+"\n")
+			if err := os.Mkdir(filepath.Join(dist, "extra"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a link", make: func(t *testing.T, dist string) {
+			writeFile(t, filepath.Join(dist, archive), "archive")
+			if err := os.Symlink(filepath.Join(dist, archive), filepath.Join(dist, sidecar)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a missing sidecar", make: func(t *testing.T, dist string) {
+			writeFile(t, filepath.Join(dist, archive), "archive")
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dist := filepath.Join(dir, "dist")
+			if err := os.Mkdir(dist, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			test.make(t, dist)
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Dir = dir
+			err := cmd.Run()
+			switch {
+			case test.ok && err != nil:
+				t.Fatalf("the expected entries are refused: %v", err)
+			case !test.ok && err == nil:
+				t.Fatal("the check passes, and it must refuse")
+			}
+		})
+	}
+}
+
+// writeFile writes 1 test file.
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestAMOSecretIsReadInOneStep checks where the AMO key is read: 1 step of the
 // validation, and 1 step of the release's signing job, which maps Mozilla's 2
 // secret names to the names web-ext reads.
