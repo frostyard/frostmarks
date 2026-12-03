@@ -71,8 +71,21 @@ tab or a restarted worker resumes at the first step not done.
    The admin approves the sign-in on lodge's consent page, which redirects
    with the code. The background checks `state` before it swaps the code
    at `POST /oauth/token` for an access token (1 hour) and a refresh token
-   (30 days). A closed or failed flow leaves setup at this step, and
-   Connect tries again.
+   (30 days).
+   - **A closed or failed flow** may be a cancel, or a client that lodge
+     has deleted or revoked: lodge's authorize page cannot send an unknown
+     client back to its redirect URI, so both look the same to the
+     extension. After such a flow, the background checks the client:
+     `POST /oauth/token` with `grant_type` `refresh_token`, a refresh token
+     that cannot be valid, and the client ID. The check sends none of the
+     user's tokens and changes nothing on lodge.
+   - `invalid_client` (401) means that lodge no longer knows the client.
+     The background clears it and registers again (step 2), at most once
+     for each Connect, and the options page says "lodge no longer knew
+     this browser. Connect to sign in again."
+   - Any other answer, `invalid_grant` (400) for a known client
+     included, or no answer, keeps the client. Setup stays at this step,
+     and Connect tries again.
 4. **Access:** the background opens an MCP session on `/gateway/mcp` and
    calls `request_access` for app `marks`, with the items `marks:read` and
    `marks:write`, each on the folder `/`. It keeps the returned consent
@@ -184,7 +197,12 @@ tab or a restarted worker resumes at the first step not done.
   consent page. A client that no consent binds is deleted after 24 hours,
   and setup then starts again at Register.
 - **Revoking:** lodge's grants page revokes the extension's client or one
-  of its items. The next call fails, and the popup says so.
+  of its items. The next call fails, and the popup says so. lodge does not
+  know a revoked client from then on, so the next sign-in finds this with
+  the client check of setup step 3 and registers again. That check relies
+  on lodge's `invalid_client` answer for an unknown client, which lodge's
+  [OAuth spec](https://github.com/frostyard/lodge/blob/main/docs/specs/oauth.md)
+  pins from plan step P2-S5.
 - **Firefox install:** "Install Add-on From File" with the `.xpi`.
   **Chromium:** unzip the `.zip`, then "Load unpacked" in developer mode.
 
