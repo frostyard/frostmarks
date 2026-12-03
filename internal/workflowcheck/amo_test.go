@@ -711,3 +711,116 @@ func needsOf(t *testing.T, job *yaml.Node) []string {
 	}
 	return out
 }
+
+// TestSignerArchiveDigestIsBound checks the signing job's trust in the signer
+// archive: the digest is the signer job's own output, the signing job hashes
+// the archive against it before it unpacks anything, and the check runs with no
+// key in reach.
+func TestSignerArchiveDigestIsBound(t *testing.T) {
+	release := jobs(t, "release.yml")
+	signer, sign := release["signer"], release["sign"]
+	if signer == nil || sign == nil {
+		t.Fatal("release.yml has no job signer or sign")
+	}
+	outputs := get(signer, "outputs")
+	if outputs == nil || get(outputs, "signer-sha256") == nil {
+		t.Fatal("the signer job publishes no signer-sha256 output")
+	}
+	source := get(outputs, "signer-sha256").Value
+	if !strings.HasPrefix(source, "${{ steps.") || !strings.HasSuffix(source, ".outputs.sha256 }}") {
+		t.Errorf("the signer digest comes from %q, want a step output of the signer job", source)
+	}
+	if readsAMOSecret(signer) {
+		t.Error("the signer's job holds the AMO key")
+	}
+
+	const check = "Check the signer archive's digest"
+	const unpack = "Unpack the signer's tools"
+	const signing = "Sign"
+	checkIndex := stepIndex(t, sign, check)
+	if checkIndex > stepIndex(t, sign, unpack) {
+		t.Error("the digest is checked after the archive is unpacked")
+	}
+	if checkIndex > stepIndex(t, sign, signing) {
+		t.Error("the digest is checked after the key is in reach")
+	}
+	step := stepByName(t, sign, check)
+	if readsAMOSecret(step) {
+		t.Error("the digest check holds the AMO key")
+	}
+	env := get(step, "env")
+	if env == nil || get(env, "SIGNER_SHA256") == nil {
+		t.Fatal("the digest check takes no SIGNER_SHA256")
+	}
+	if got, want := get(env, "SIGNER_SHA256").Value, "${{ needs.signer.outputs.signer-sha256 }}"; got != want {
+		t.Errorf("the expected digest is %q, want %q", got, want)
+	}
+	if needs := needsOf(t, sign); !slices.Contains(needs, "signer") {
+		t.Errorf("the signing job needs %v, and its digest comes from signer", needs)
+	}
+	if !scriptHolds(runScripts(sign), `sha256sum signer/signer.tar.gz`) {
+		t.Error("the signing job does not hash the archive it received")
+	}
+}
+
+// TestSignerArchiveTamperIsRefused checks the digest check on its own: a
+// matching digest passes, and a modified archive, a missing digest or an
+// upper-case digest is refused.
+func TestSignerArchiveTamperIsRefused(t *testing.T) {
+	sign := jobs(t, "release.yml")["sign"]
+	script := runOf(t, stepByName(t, sign, "Check the signer archive's digest"))
+	const name = "signer/signer.tar.gz"
+	const good = "the signer's tools"
+	cases := []struct {
+		// name names the input.
+		name string
+		// body is the archive's content.
+		body string
+		// none sends no digest.
+		none bool
+		// other sends a digest of another body.
+		other bool
+		// upper sends the digest in upper case.
+		upper bool
+		// ok is whether the check must pass.
+		ok bool
+	}{
+		{name: "a matching digest", body: good, ok: true},
+		{name: "a modified archive", body: good + ", plus 1 byte", other: true},
+		{name: "no digest", body: good, none: true},
+		{name: "an upper-case digest", body: good, upper: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(test.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256([]byte(test.body))
+			if test.other {
+				sum = sha256.Sum256([]byte(good))
+			}
+			digest := hex.EncodeToString(sum[:])
+			if test.none {
+				digest = ""
+			}
+			if test.upper {
+				digest = strings.ToUpper(digest)
+			}
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "SIGNER_SHA256="+digest)
+			err := cmd.Run()
+			switch {
+			case test.ok && err != nil:
+				t.Fatalf("a matching archive is refused: %v", err)
+			case !test.ok && err == nil:
+				t.Fatal("the check passes, and it must refuse")
+			}
+		})
+	}
+}

@@ -95,6 +95,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      signer-sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +106,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: corepack enable
       - name: Install the locked tools, without their scripts
+        id: pack
         run: |
           set -eu
           cd extension
@@ -117,6 +120,9 @@ jobs:
           cp package.json pnpm-lock.yaml ../build/signer/
           mv node_modules ../build/signer/node_modules
           tar -czf ../build/signer.tar.gz -C ../build/signer .
+          # The signer job, and only it, says which archive the signing job must
+          # receive.
+          printf 'sha256=%s\n' "$(sha256sum ../build/signer.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signer
@@ -151,6 +157,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: Check the signer archive's digest
+        env:
+          SIGNER_SHA256: ${{ needs.signer.outputs.signer-sha256 }}
+        run: |
+          set -eu
+          # The expected digest comes from the signer job's own output, and the
+          # archive is hashed here, before it is unpacked and before any key is
+          # in reach.
+          printf '%s' "$SIGNER_SHA256" | grep -Eqx '[0-9a-f]{64}' || { echo "the signer job published no digest"; exit 1; }
+          actual="$(sha256sum signer/signer.tar.gz | cut -d' ' -f1)"
+          test "$actual" = "$SIGNER_SHA256" || { echo "the signer archive does not match the digest the signer job published"; exit 1; }
       - name: Unpack the signer's tools
         run: |
           set -eu
