@@ -13,6 +13,13 @@ import {
   type Tokens,
 } from "./state";
 
+export const CLIENT_REPLACED_MESSAGE = "lodge no longer knew this browser. Connect to sign in again.";
+
+interface ConnectBudget {
+  checked: boolean;
+  replaced: boolean;
+}
+
 export interface HttpResponse {
   status: number;
   headers: { get(name: string): string | null };
@@ -218,7 +225,7 @@ export class ExtensionService {
 
   // connect runs the setup steps up to sign-in. An invalid_client at the
   // token step clears the client, and setup registers once more.
-  async connect(): Promise<{ step: string }> {
+  async connect(): Promise<{ step: string; message?: string }> {
     const origin = this.state.origin;
     if (!origin) throw new ServiceError("address", "Set lodge's address first");
     const epoch = this.epoch;
@@ -227,16 +234,20 @@ export class ExtensionService {
     }
     this.assertCurrent(origin, epoch);
     if (this.state.tokens) return { step: setupStep(this.state) };
-    let retried = false;
+    const budget: ConnectBudget = { checked: false, replaced: false };
     for (;;) {
       const client = await this.ensureClient(origin, epoch);
       try {
-        await this.signIn(client, origin, epoch);
+        await this.signIn(client, origin, epoch, budget);
         this.assertCurrent(origin, epoch);
         return { step: setupStep(this.state) };
       } catch (error) {
-        if (error instanceof ServiceError && error.code === "invalid-client" && !retried) {
-          retried = true;
+        if (error instanceof ServiceError && error.code === "client-replaced") {
+          this.assertCurrent(origin, epoch);
+          return { step: setupStep(this.state), message: CLIENT_REPLACED_MESSAGE };
+        }
+        if (error instanceof ServiceError && error.code === "invalid-client" && !budget.replaced) {
+          budget.replaced = true;
           this.assertCurrent(origin, epoch);
           this.state.client = undefined;
           this.state.redirectUri = undefined;
@@ -250,7 +261,12 @@ export class ExtensionService {
 
   // signIn runs the web-auth flow with a fresh state and PKCE verifier, and
   // checks `state` before it swaps the code. A mismatch sends no token request.
-  async signIn(client: Client, origin = this.state.origin, epoch = this.epoch): Promise<void> {
+  async signIn(
+    client: Client,
+    origin = this.state.origin,
+    epoch = this.epoch,
+    budget: ConnectBudget = { checked: false, replaced: false },
+  ): Promise<void> {
     if (!origin) throw new ServiceError("address", "Set lodge's address first");
     const verifier = randomToken(32);
     const challenge = await s256(verifier);
@@ -266,15 +282,36 @@ export class ExtensionService {
     await this.assertOriginPermission(origin);
 
     let redirect: string | undefined;
+    let flowError: unknown;
     try {
       redirect = await this.api.identity.launchWebAuthFlow({ url: authorize.href, interactive: true });
     } catch (error) {
-      throw new ServiceError("signin-cancelled", error instanceof Error ? error.message : String(error));
+      flowError = error;
     }
-    if (!redirect) throw new ServiceError("signin-cancelled", "The sign-in flow closed without an answer");
+    if (flowError || !redirect) {
+      const failure = new ServiceError(
+        "signin-cancelled",
+        flowError instanceof Error ? flowError.message : "The sign-in flow closed without an answer",
+      );
+      if (!budget.checked) {
+        budget.checked = true;
+        if ((await this.clientCheck(client, origin, epoch, budget)) === "replaced") {
+          throw new ServiceError("client-replaced", CLIENT_REPLACED_MESSAGE);
+        }
+      }
+      throw failure;
+    }
     const back = new URL(redirect);
     const code = back.searchParams.get("code");
-    if (!code) throw new ServiceError("signin-cancelled", "The sign-in flow answered no code");
+    if (!code) {
+      if (!budget.checked) {
+        budget.checked = true;
+        if ((await this.clientCheck(client, origin, epoch, budget)) === "replaced") {
+          throw new ServiceError("client-replaced", CLIENT_REPLACED_MESSAGE);
+        }
+      }
+      throw new ServiceError("signin-cancelled", "The sign-in flow answered no code");
+    }
     if (back.searchParams.get("state") !== stateParam) {
       throw new ServiceError("state-mismatch", "state mismatch: the code is refused");
     }
@@ -307,6 +344,50 @@ export class ExtensionService {
     };
     if (this.state.client) this.state.client.everBound = true;
     await this.persist();
+  }
+
+  // clientCheck asks lodge whether it still knows the failed attempt's client.
+  // It sends the fixed synthetic refresh token, never a stored one, and acts
+  // only on an exact 401 whose JSON error is invalid_client. Any other answer,
+  // failure or stale result keeps the client and the original sign-in failure.
+  private async clientCheck(
+    client: Client,
+    origin: string,
+    epoch: number,
+    budget: ConnectBudget,
+  ): Promise<"kept" | "replaced"> {
+    let response: HttpResponse;
+    try {
+      response = await this.postForm(origin, "/oauth/token", {
+        grant_type: "refresh_token",
+        client_id: client.id,
+        refresh_token: "frostmarks-client-check",
+      });
+    } catch {
+      return "kept";
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      return "kept";
+    }
+    if (response.status !== 401) return "kept";
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return "kept";
+    }
+    if (!isRecord(body) || body.error !== "invalid_client") return "kept";
+    if (!this.isCurrent(origin, epoch) || this.state.client?.id !== client.id) return "kept";
+    if (budget.replaced) return "kept";
+    budget.replaced = true;
+    this.state.client = undefined;
+    this.state.redirectUri = undefined;
+    await this.persist();
+    await this.ensureClient(origin, epoch);
+    return "replaced";
   }
 
   // accessToken refreshes an access token that ends within the threshold.

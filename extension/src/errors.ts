@@ -13,7 +13,8 @@ export type ServiceErrorCode =
   | "session-failed"
   | "not-sure"
   | "gateway"
-  | "stale";
+  | "stale"
+  | "client-replaced";
 
 export class ServiceError extends Error {
   readonly code: ServiceErrorCode;

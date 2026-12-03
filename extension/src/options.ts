@@ -31,6 +31,7 @@ async function send(op: string, extra: Record<string, unknown> = {}): Promise<Re
 
 function render(reply: Reply): void {
   if (!reply.ok) status.textContent = reply.message ?? "Something went wrong";
+  else if (reply.message) status.textContent = reply.message;
   else if (!reply.permission) status.textContent = "Needs permission for lodge";
   else status.textContent = reply.state?.tools?.length ? "Ready" : "Not set up yet";
 }

@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "After a closed or failed sign-in with no code and no user tokens, check the failed attempt's client once with the fixed synthetic refresh token; act only on an exact 401 with JSON invalid_client, register one replacement and open no second window, leave Register persisted if it fails, and otherwise keep the client and the original failure, discarding stale results.",
+  "evidence": "merged plan revision frostmarks#34 at fd3f5cf, P2-S1 design Setup 3, round 2 review on ticket d1203-16, slice 2, 2026-12-03",
+  "promoted_to": "extension/src/client-check.test.ts"
+}
