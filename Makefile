@@ -1,4 +1,4 @@
-.PHONY: help build fmt lint lint-version-check test race cross verify generate gen-check manifest-check corrections-base vulncheck check ci clean web-check web-build web-generate web-fmt deb deb-check site site-serve bump svu-version-check
+.PHONY: help build fmt lint lint-version-check test race cross verify generate gen-check manifest-check corrections-base vulncheck check ci clean web-check web-build web-generate web-fmt extension-check extension-build deb deb-check site site-serve bump svu-version-check
 
 # The version that make bump gives the next tag, and that make build writes into
 # the commands.
@@ -122,7 +122,7 @@ vulncheck: ## Report reachable vulnerabilities (govulncheck; needs the network)
 
 check: fmt verify ## Format, then verify (the developer gate)
 
-ci: verify gen-check race cross corrections-base manifest-check web-check ## verify plus the generated code, race, cross-builds, corrections, the manifest diff and the web UI (nsl)
+ci: verify gen-check race cross corrections-base manifest-check web-check extension-check ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
 
 clean: ## Remove build output
 	rm -rf build dist coverage.out coverage.html
@@ -150,6 +150,17 @@ web-generate: ## Write web/src/gen from the proto with protoc-gen-es (nsl)
 
 web-fmt: ## Format web/ with Biome (nsl)
 	$(IN_NSL) '$(WEB_ENV) && pnpm run fmt'
+
+# The browser extension (extension/, docs/design/browser-extension.md). It
+# shares web/'s toolchain (pnpm, Biome, TypeScript, Vitest, Vite) and, like
+# web/, runs only in the nsl machine. A pull request builds it unsigned.
+EXTENSION_ENV = export GIT_CEILING_DIRECTORIES="$$PWD" && cd extension && pnpm install --frozen-lockfile --silent
+
+extension-check: ## Lint (Biome), typecheck and test extension/ (nsl)
+	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run check'
+
+extension-build: ## Build the unsigned Firefox and Chromium extension into build/extension/ (nsl)
+	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build'
 
 # The .deb (docs/specs/lodge-app.md). make deb stages the install tree under
 # build/deb/root and hands it to the nFPM that mise.toml pins; make deb-check
