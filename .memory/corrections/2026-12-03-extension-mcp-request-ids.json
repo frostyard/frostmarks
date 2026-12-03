@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "extension",
+  "correction": "Every JSON-RPC request transmitted in an MCP session gets a unique id, including overlapping lists and calls and each retry, so a reply cannot be matched to another request.",
+  "evidence": "accepted shadow-addendum correction on ticket d1203-16, slice 3, B8, 2026-12-03",
+  "promoted_to": "extension/src/mcp.test.ts"
+}
