@@ -1,7 +1,7 @@
 // ConfirmSheet.tsx asks before a change that cannot be undone, and shows why
 // the change failed while it stays open.
 
-import { Sheet } from "@frostyard/lodge-ui/react";
+import { Sheet } from "@frostyard/frostui/react";
 import { useState } from "react";
 import { errorText } from "./api";
 import { BUTTON, PRIMARY } from "./ui";

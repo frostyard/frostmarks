@@ -49,7 +49,7 @@ gen/go/frostyard/frostmarks/v1 …  gen/manifest.json
 | `internal/catalog` | the tool catalog `tools.json` that lodge reads, from the generated tools |
 | `internal/cmd/stage`, `internal/cmd/debcheck` | the install tree under `/usr`, and the check of the built `.deb` |
 | `packaging/` | `app.json`, the systemd units, the `sysusers.d` entry and the nFPM config of `frostyard-frostmarks` |
-| `web/` | the web UI: React with `@frostyard/lodge-ui` and `@frostyard/lodge-client`, the generated Connect client, and the save page |
+| `web/` | the web UI: React with `@frostyard/frostui` and `@frostyard/lodge-client`, the generated Connect client, and the save page |
 | `internal/e2e/` | the tests that build both binaries: every command and every tool on the private socket, and the lodge mode with a test broker |
 
 ### The data flow of 1 change

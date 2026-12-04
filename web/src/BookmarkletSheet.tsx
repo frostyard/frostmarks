@@ -1,7 +1,7 @@
 // BookmarkletSheet.tsx explains the browser bookmarklet, and offers it as a
 // link to drag and as text to copy.
 
-import { Sheet } from "@frostyard/lodge-ui/react";
+import { Sheet } from "@frostyard/frostui/react";
 import { useEffect, useRef } from "react";
 import { bookmarklet } from "./bookmarklet";
 import { TEXTAREA } from "./ui";

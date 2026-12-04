@@ -1,5 +1,5 @@
 // ui.ts holds the class names that the UI's own controls share. Every colour
-// comes from @frostyard/lodge-ui's theme, and every height from its tokens.
+// comes from @frostyard/frostui's theme, and every height from its tokens.
 
 /** BUTTON is a text button that runs 1 command. */
 export const BUTTON =
