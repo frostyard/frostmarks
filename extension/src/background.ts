@@ -5,9 +5,12 @@ import { isRecord } from "./state";
 
 // The background is the only part of the extension that talks to lodge. It
 // holds the setup state, the tokens and (later) the MCP session, and answers
-// the options page's messages.
+// the options page's messages. E2E is the build script's compile-time flag:
+// it replaces __FROSTMARKS_E2E__ with false in every ordinary build, and only
+// the browser checks' build has the 60-second token lifetime and these hooks.
+declare const __FROSTMARKS_E2E__: boolean;
 const api = browserApi();
-const service = new ExtensionService({ api });
+const service = new ExtensionService({ api, e2e: __FROSTMARKS_E2E__ });
 let loading: Promise<void> | null = null;
 
 function ready(): Promise<void> {
@@ -89,3 +92,20 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   void handle(message).then(sendResponse);
   return true;
 });
+
+// The browser checks' hooks: the extension opens its own pages, because a
+// headless browser's runner cannot navigate to an extension URL. The build
+// script compiles these out of every ordinary build.
+if (__FROSTMARKS_E2E__) {
+  const openOptions = (): void => {
+    void api.tabs.create({ url: api.runtime.getURL("options.html") });
+  };
+  api.runtime.onInstalled?.addListener(openOptions);
+  api.runtime.onStartup?.addListener(openOptions);
+  api.runtime.onMessage.addListener((message) => {
+    if (isRecord(message) && message.op === "e2ePopup") {
+      void api.tabs.create({ url: api.runtime.getURL("popup.html"), active: false });
+    }
+    return undefined;
+  });
+}

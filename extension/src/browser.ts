@@ -28,7 +28,7 @@ export interface BrowserApi {
     launchWebAuthFlow(details: { url: string; interactive?: boolean }): Promise<string | undefined>;
   };
   tabs: {
-    create(properties: { url: string }): Promise<unknown>;
+    create(properties: { url: string; active?: boolean }): Promise<unknown>;
     // The popup reads only the active tab's URL and title, which the user's
     // click grants through the activeTab permission.
     query(query: { active?: boolean; currentWindow?: boolean }): Promise<TabInfo[]>;
@@ -36,6 +36,8 @@ export interface BrowserApi {
   runtime: {
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
+    onInstalled?: { addListener(listener: () => void): void };
+    onStartup?: { addListener(listener: () => void): void };
     onMessage: {
       addListener(
         listener: (message: unknown, sender: unknown, sendResponse: (response: unknown) => void) => boolean | undefined,

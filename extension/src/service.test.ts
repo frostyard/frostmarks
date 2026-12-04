@@ -497,3 +497,39 @@ describe("a direct Sign out during an address change", () => {
     expect(http.calls.some((call) => call.url === "https://b.example.com/oauth/register")).toBe(true);
   });
 });
+
+describe("the browser checks' build", () => {
+  function e2eService(e2e: boolean) {
+    const browser = new FakeBrowser();
+    let clock = 1_000_000;
+    const http = fakeFetch((call) => {
+      if (call.url.endsWith("/oauth/register")) return jsonResponse(201, { client_id: "client-1" });
+      return jsonResponse(200, { access_token: "a", refresh_token: "r", expires_in: 3600 });
+    });
+    const service = new ExtensionService({ api: browser, fetch: http.fetch, now: () => clock, e2e });
+    return { service, http, advance: (ms: number) => (clock += ms) };
+  }
+  it("the E2E build sees a 60-second token and refreshes it only inside 10 seconds", async () => {
+    const { service, http, advance } = e2eService(true);
+    await service.load();
+    await service.setAddress(ORIGIN);
+    await service.connect();
+    expect(service.current.tokens?.expiresAt).toBe(1_060_000);
+    advance(49_000);
+    expect(await service.accessToken()).toBe("a");
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/token"))).toHaveLength(1);
+    advance(2_000);
+    expect(await service.accessToken()).toBe("a");
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/token"))).toHaveLength(2);
+  });
+  it("an ordinary build keeps lodge's expiry and 60-second threshold", async () => {
+    const { service, http, advance } = e2eService(false);
+    await service.load();
+    await service.setAddress(ORIGIN);
+    await service.connect();
+    expect(service.current.tokens?.expiresAt).toBe(4_600_000);
+    advance(3_539_000);
+    await service.accessToken();
+    expect(http.calls.filter((call) => call.url.endsWith("/oauth/token"))).toHaveLength(1);
+  });
+});
