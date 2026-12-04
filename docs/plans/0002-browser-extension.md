@@ -18,9 +18,10 @@ deleted after each run. They use Debian 13's Firefox ESR (153 or later) and
 Chromium (156 or later), headless, with no Selenium. A run uses lodge's
 development build (`make e2e-build`, `dev/e2e.sh`, its fixed admin identity).
 A logging forwarder in front of lodge records each request's method, `Origin`
-and fetch metadata, and lodge's status. Each run grants the host permission
-the way a user does, and records `permissions.contains` for lodge's origin
-before the first request.
+and fetch metadata, and lodge's status. Each run records
+`permissions.contains` for lodge's origin before the first request and grants
+the host permission the way a user does, except that P2-S4 uses the test-mode
+grants described below.
 
 ## Phase 1 — lodge admits extension origins (M + M + S)
 
