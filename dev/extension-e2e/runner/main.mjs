@@ -60,7 +60,9 @@ function markdown(report) {
 			`- refresh-token POSTs: ${b.wire?.before} before the first save, ${b.wire?.between} between the saves, ` +
 				`before the second marks_create_bookmark: ${b.wire?.orderOk}; marks_create_bookmark calls: ${b.wire?.creates}`,
 		);
-		lines.push(`- Sign out: revoke POST ${b.revoke?.posted} (HTTP ${b.revoke?.status}); revoked token answered ${b.revoke?.refusal?.status} ${JSON.stringify(b.revoke?.refusal?.error)}`);
+		lines.push(
+			`- Sign out: revoke POST ${b.revoke?.posted} (HTTP ${b.revoke?.status}); current token existed=${b.revoke?.proof?.exists}, rotated=${b.revoke?.proof?.rotated}; its refusal ${b.revoke?.proof?.refusalStatus} ${JSON.stringify(b.revoke?.proof?.refusalError)}`,
+		);
 		lines.push(`- web UI: ${b.ui?.url} (frame ${b.ui?.frame}) shows ${JSON.stringify(b.ui?.titles)}: ${b.ui?.shown}`);
 		lines.push(`- CLI list-bookmarks ${b.cli?.folder}: ${JSON.stringify(b.cli?.titles ?? [])}`);
 		for (const f of b.downloads?.files ?? []) {

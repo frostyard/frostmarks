@@ -96,7 +96,7 @@ export function signOutProof({ previousRefreshes, currentRefresh, revokeStatus, 
 	if (refusalStatus !== 400 || refusalError !== "invalid_grant") {
 		violations.push(`the current refresh token answered ${refusalStatus} ${JSON.stringify(refusalError)}, want 400 invalid_grant`);
 	}
-	return { exists, rotated, revokeStatus, refusalStatus, violations };
+	return { exists, rotated, revokeStatus, refusalStatus, refusalError, violations };
 }
 
 // parseBookmarks reads marksctl's 1-line rows: id, folder, url and title.

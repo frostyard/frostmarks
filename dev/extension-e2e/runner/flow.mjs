@@ -170,7 +170,7 @@ export async function runBrowser({ driver, origin, folder, pages, marksctl, sock
 		result.revoke = {
 			posted: revoke !== undefined,
 			status: revoke?.status,
-			proof: { exists: proof.exists, rotated: proof.rotated, refusalStatus: proof.refusalStatus },
+			proof: { exists: proof.exists, rotated: proof.rotated, refusalStatus: proof.refusalStatus, refusalError: proof.refusalError },
 		};
 		for (const violation of proof.violations) fail(violation);
 		const uiPage = await driver.openPage(`${origin}/marks/?folder=${encodeURIComponent(folder)}`);
@@ -208,10 +208,12 @@ export async function runBrowser({ driver, origin, folder, pages, marksctl, sock
 		}
 		const downloaded = await waitFor(
 			async () => {
-				const got = driver.downloads();
-				return got.length >= names.length ? got : undefined;
+				const got = driver.downloads().filter((name) => names.includes(name));
+				if (!names.every((name) => got.includes(name))) return undefined;
+				if (!files.files.every((file) => driver.readDownload(file.name).length === file.size)) return undefined;
+				return got;
 			},
-			{ what: "the 2 downloads", timeoutMs: 60_000 },
+			{ what: "the 2 completed downloads", timeoutMs: 60_000 },
 		);
 		for (const file of files.files) {
 			if (!downloaded.includes(file.name)) {
