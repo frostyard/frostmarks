@@ -1,0 +1,216 @@
+# AMO validation: a manual run uploads 1 commit's Firefox archive to Mozilla for
+# validation only (docs/plan 0002 P2-S3, docs/design/browser-extension.md, Build
+# and release). It creates no version and signs nothing.
+#
+# The 2 jobs keep the Mozilla key away from the code they build: build holds no
+# secret, refuses a SHA that is not on origin/main, and compiles the archive;
+# validate holds the secret, checks out no code, runs nothing from the archive,
+# verifies the archive and its sidecar independently, and calls AMO's API v5
+# Upload Create and Upload Detail. Each request carries a fresh HS256 JWT, in
+# the Authorization header; Mozilla's API refuses Basic auth.
+name: AMO validate
+run-name: "AMO validate ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "a commit SHA on main to build and validate"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build the Firefox archive
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      NODE_VERSION: "24.21.0"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: Check the dispatch and the SHA's form
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main || { echo "run this workflow on main, not $GITHUB_REF"; exit 1; }
+          printf '%s\n' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "the input '${SHA}' is not a 40-character commit SHA"; exit 1; }
+      # The commit's tree is built, and nothing runs before the ancestry check
+      # below proves it is part of main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a SHA that is not on origin/main
+        run: |
+          set -eu
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not an ancestor of origin/main"; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: corepack enable
+      - name: Build the extension
+        run: |
+          # A fixed validation version: the run creates no version, so the number
+          # reaches no add-on.
+          make extension-build IN_NSL='sh -c' EXTENSION_VERSION="0.0.1"
+      - name: Zip the Firefox build and write its sidecar
+        run: |
+          set -eu
+          mkdir -p dist
+          cd build/extension/firefox
+          zip -qr "$GITHUB_WORKSPACE/dist/frostmarks-firefox.zip" .
+          cd "$GITHUB_WORKSPACE/dist"
+          # The sidecar is 1 line: the archive's own digest and its only name.
+          sha256sum frostmarks-firefox.zip > frostmarks-firefox.zip.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firefox-archive
+          path: |
+            dist/frostmarks-firefox.zip
+            dist/frostmarks-firefox.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    # The only job of this workflow that holds the AMO secrets. It checks out no
+    # code, runs nothing from the archive, and verifies the archive before the
+    # secret is used.
+    name: Upload to AMO for validation
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    env:
+      SHA: ${{ inputs.sha }}
+      API: "https://addons.mozilla.org/api/v5"
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firefox-archive
+          path: dist
+      - name: Verify the archive and its sidecar
+        id: archive
+        run: |
+          set -eu
+          name=dist/frostmarks-firefox.zip
+          sidecar=dist/frostmarks-firefox.zip.sha256
+          # Both files are data from another job, and neither says what to do.
+          test -f "$name"
+          test -f "$sidecar"
+          test "$(wc -l < "$sidecar")" -eq 1
+          read -r digest listed < "$sidecar"
+          test "$listed" = "${name#dist/}" || { echo "the sidecar names '${listed}', not ${name#dist/}"; exit 1; }
+          case "$digest" in
+            *[!0-9a-f]*|"") echo "the sidecar's digest is not lower-case hexadecimal"; exit 1;;
+          esac
+          test "${#digest}" -eq 64 || { echo "the sidecar's digest is not 64 characters"; exit 1; }
+          actual="$(sha256sum "$name" | cut -d' ' -f1)"
+          test "$actual" = "$digest" || { echo "the archive does not match its sidecar"; exit 1; }
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Check the downloaded artifact's entries
+        run: |
+          set -eu
+          # The download holds exactly the 2 expected regular files: before the
+          # key is in reach, a 3rd entry, a directory or a link is refused.
+          expected="frostmarks-firefox.zip frostmarks-firefox.zip.sha256"
+          entries="$(find dist -mindepth 1 -maxdepth 1 -print | sed 's#^dist/##' | sort)"
+          test "$entries" = "$(printf '%s\n' $expected | sort)" || {
+            echo "the artifact holds entries that are not the 2 expected files:"; printf '%s\n' "$entries"; exit 1; }
+          for name in $expected; do
+            test -f "dist/$name" || { echo "dist/$name is no regular file"; exit 1; }
+            test ! -L "dist/$name" || { echo "dist/$name is a link"; exit 1; }
+          done
+      - name: Write the token minter
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/amo-jwt.py" <<'JWT'
+          import base64, hashlib, hmac, json, os, sys, time, uuid
+
+
+          def encode(raw):
+              return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+
+          def token():
+              issuer = os.environ["AMO_JWT_ISSUER"]
+              secret = os.environ["AMO_JWT_SECRET"].encode()
+              now = int(time.time())
+              header = encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+              claims = encode(json.dumps({"iss": issuer, "jti": uuid.uuid4().hex, "iat": now, "exp": now + 60}, separators=(",", ":")).encode())
+              signature = encode(hmac.new(secret, header + b"." + claims, hashlib.sha256).digest())
+              return (header + b"." + claims + b"." + signature).decode()
+
+
+          sys.stdout.write(token())
+          JWT
+          python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$RUNNER_TEMP/amo-jwt.py"
+      - name: Upload it for validation, then wait for the result
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          set -eu
+          # This step never enters the downloaded artifact's directory, and every
+          # path it uses is explicit. Its Python runs isolated, with no site
+          # packages and no environment-driven imports, so no file the download
+          # brought can change what it runs.
+          archive="$GITHUB_WORKSPACE/dist/frostmarks-firefox.zip"
+          upload="$RUNNER_TEMP/upload.json"
+          detail="$RUNNER_TEMP/detail.json"
+          verdict="$RUNNER_TEMP/verdict"
+          test -f "$archive" || { echo "the archive is missing"; exit 1; }
+          test -n "$AMO_JWT_ISSUER" && test -n "$AMO_JWT_SECRET" || { echo "the AMO secrets are not set"; exit 1; }
+          # 1 fresh token for each request: a new jti, and an exp 60 seconds out.
+          token() { python3 -I "$RUNNER_TEMP/amo-jwt.py"; }
+          # Upload Create: channel unlisted, validation only. No version is
+          # created, and nothing is signed.
+          curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
+            -F "channel=unlisted" \
+            -F "upload=@${archive}" \
+            "$API/addons/upload/" -o "$upload"
+          uuid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["uuid"])' "$upload")"
+          test -n "$uuid" || { echo "AMO's Upload Create returned no uuid"; exit 1; }
+          for _ in $(seq 1 60); do
+            # Upload Detail, until Mozilla's validation has processed the upload.
+            curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
+              "$API/addons/upload/${uuid}/" -o "$detail"
+            if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("processed") else 1)' "$detail"; then
+              break
+            fi
+            sleep 10
+          done
+          python3 -I -c 'import json,sys
+          state = json.load(open(sys.argv[1]))
+          if not state.get("processed"):
+              print("AMO did not finish validating the upload")
+              sys.exit(1)
+          print("valid" if state.get("valid") else "invalid", file=open(sys.argv[2], "w"))' "$detail" "$verdict"
+      - name: Report the result
+        if: always()
+        run: |
+          set -eu
+          {
+            echo "### AMO validation"
+            echo
+            echo "- commit: \`${SHA}\`"
+            echo "- archive sha256: \`${{ steps.archive.outputs.digest }}\`"
+            if [ -f "$RUNNER_TEMP/detail.json" ]; then
+              echo "- result:"
+              echo
+              echo '```json'
+              cat "$RUNNER_TEMP/detail.json"
+              echo '```'
+            else
+              echo "- result: no validation result was read"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$(cat "$RUNNER_TEMP/verdict" 2>/dev/null)" = valid

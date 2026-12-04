@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "amo-validate.yml",
+  "correction": "The checksum sidecar is data from another job: the validation requires 1 line, the expected file name and a 64-character lower-case digest, verifies the archive itself, and exports only the validated digest as a step output, never through GITHUB_ENV.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 6",
+  "promoted_to": "internal/workflowcheck/release_signing_test.go"
+}
