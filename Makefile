@@ -162,8 +162,11 @@ EXTENSION_VERSION ?=
 extension-check: ## Lint (Biome), typecheck and test extension/ (nsl)
 	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run check'
 
-extension-build: ## Build the unsigned Firefox and Chromium extension into build/extension/ (nsl)
-	$(IN_NSL) '$(EXTENSION_ENV) && $(if $(EXTENSION_VERSION),EXTENSION_VERSION="$(EXTENSION_VERSION)" && )pnpm run build'
+extension-build: ## Build the unsigned extension into build/extension/; E2E=1 builds the browser checks' variant (nsl)
+	$(IN_NSL) '$(EXTENSION_ENV) && $(if $(EXTENSION_VERSION),export EXTENSION_VERSION="$(EXTENSION_VERSION)" && )$(if $(E2E),export E2E="$(E2E)" EXTENSION_OUT="$$PWD/../build/extension-e2e" && )pnpm run build'
+
+extension-e2e: ## Run the extension's browser checks in the Incus sandbox (network, Incus; not a gate)
+	dev/extension-e2e/run.sh
 
 extension-lint: ## Lint the unsigned Firefox build with web-ext --self-hosted (nsl)
 	$(IN_NSL) '$(EXTENSION_ENV) && pnpm run build && pnpm run lint:web-ext'

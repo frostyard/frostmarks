@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-04",
+  "scope": "dev/extension-e2e: the browser check's Sign out proof, CLI check and report fields",
+  "correction": "The browser check must prove Sign out with the extension's current, rotated refresh token (existing, different from the token captured before the saves), require a 200 revoke and 400 invalid_grant for that current token without printing token values; run the exact marksctl list-bookmarks -folder / -recursive command and assert the distinct saved titles; and name each browser's grant mode and its inactive popup.html tab in the report.",
+  "evidence": "review adjudication at 4221271 (3 blockers); flow.test.mjs cases for signOutProof, parseBookmarks, distinct and GRANT_MODES/POPUP_MODE; exact-head browser run report",
+  "promoted_to": ""
+}
