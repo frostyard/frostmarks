@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "release.yml",
+  "correction": "Ubuntu 24.04 has no firefox-esr package in its sources, so the signed add-on's check installs Mozilla's pinned ESR tarball after verifying its SHA-256, and keeps a normal profile install with signatures required.",
+  "evidence": "frostyard/frostmarks branch feat/extension-release-download, review round 1 of head 68ea0aa, finding 3",
+  "promoted_to": "internal/workflowcheck/release_signing_test.go"
+}

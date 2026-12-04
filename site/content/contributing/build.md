@@ -28,7 +28,7 @@ make ci        # what CI runs: verify, the generated code, race, cross-builds, t
 | `make extension-check` | in the nsl machine: Biome, `tsc` and the Vitest tests of `extension/` |
 | `make extension-build` | in the nsl machine: the unsigned Firefox and Chromium builds into `build/extension/` |
 | `make extension-lint` | in the nsl machine: `web-ext lint --self-hosted` of the unsigned Firefox build, with no secret |
-| `make deb DEB_VERSION=X.Y.Z` | the `.deb` into `dist/`, from a built `web/dist`, then `make deb-check` |
+| `make deb DEB_VERSION=X.Y.Z EXTENSION_DIR=D` | the `.deb` into `dist/`, from a built `web/dist` and the signed Firefox `.xpi` and Chromium `.zip` in `D`, then `make deb-check` |
 | `make site` | build this site into `site/dist`, in strict mode |
 
 `make ci` does not build the site: it runs `verify`, `gen-check`, `race`,

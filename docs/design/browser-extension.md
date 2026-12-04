@@ -186,12 +186,17 @@ tab or a restarted worker resumes at the first step not done.
   and local builds stop there.
 - The extension's version is the release's `X.Y.Z`.
 - A `vX.Y.Z` release signs the Firefox build as an unlisted add-on with
-  Mozilla's API (`web-ext sign --channel unlisted`). The key and secret
-  are CI secrets. It zips the Chromium build. The job then installs the
-  signed `.xpi` in headless Firefox as a normal add-on, with signatures
-  required, and goes on only if Firefox enables it. If signing or that
-  check fails or times out, the release fails before it builds the `.deb`,
-  and it publishes nothing.
+  Mozilla's API (`web-ext sign --channel unlisted`, plus
+  `--upload-source-code` with the tagged commit's `extension/` and its
+  `SOURCE.md`). The key and secret are CI secrets, read in the signing step
+  alone as `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`; that job checks out no
+  code and runs nothing from the build, and its tools come from a secretless
+  job's frozen-lockfile install with the package scripts off. It zips the
+  Chromium build. The job then installs the signed `.xpi` in a normal headless
+  Mozilla Firefox ESR profile, with signatures required, and goes on only if
+  Firefox enables it; the ESR archive is pinned by its SHA-256, because the
+  runner's own sources hold none. If signing or that check fails or times out,
+  the release fails before it builds the `.deb`, and it publishes nothing.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
   (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to
@@ -199,8 +204,9 @@ tab or a restarted worker resumes at the first step not done.
   no secret and refuses a SHA outside `main`, and its second job holds the key,
   checks out no code, and creates no version.
 - The same workflow run passes the signed `.xpi` and the `.zip` to
-  `make deb`. That puts them, with `extension/files.json` (each file's
-  name, size, SHA-256 and `signed`), under the web build's `extension/`.
+  `make deb EXTENSION_DIR=…`, which refuses to build without them. That puts
+  them, with `extension/files.json` (each file's name, size, SHA-256 and
+  `signed`), under the web build's `extension/`.
   The `.deb` check fails on a missing file, a hash that differs, or
   `signed: false`. The release attaches the same 2 files. A development
   tree with the unsigned build, marked `signed: false`, exists only for

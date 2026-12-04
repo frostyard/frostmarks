@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-03",
+  "scope": "release.yml",
+  "correction": "The signing job binds the signer archive to the signer preparation job's own SHA-256 job output and checks it against needs.signer.outputs before it unpacks a byte or has 1 AMO key in reach, so a tampered or swapped archive stops the run.",
+  "evidence": "frostyard/frostmarks branch feat/extension-signed-release, review round 2 of head 1049d8b, finding 1",
+  "promoted_to": "internal/workflowcheck/amo_test.go"
+}

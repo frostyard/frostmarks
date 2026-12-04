@@ -128,8 +128,9 @@ func runScripts(job *yaml.Node) []string {
 }
 
 // TestAMOSecretsHaveOneReaderEach checks where the AMO secrets are read: the
-// validation's 1 secret-holding job. It checks out no code, so no repository
-// code runs with the key in reach, and it times out.
+// validation's secret-holding job and the release's signing job. Neither checks
+// out code, so no repository code runs with the key in reach, and both time
+// out.
 
 func decodeSegment(t *testing.T, segment string) []byte {
 	t.Helper()
@@ -161,7 +162,7 @@ func TestAMOSecretsHaveOneReaderEach(t *testing.T) {
 		}
 	}
 	slices.Sort(readers)
-	want := []string{"amo-validate.yml/validate"}
+	want := []string{"amo-validate.yml/validate", "release.yml/sign"}
 	if !slices.Equal(readers, want) {
 		t.Errorf("the AMO secrets' readers are %v, want %v", readers, want)
 	}
@@ -493,5 +494,333 @@ func writeFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAMOSecretIsReadInOneStep checks where the AMO key is read: 1 step of the
+// validation, and 1 step of the release's signing job, which maps Mozilla's 2
+// secret names to the names web-ext reads.
+func TestAMOSecretIsReadInOneStep(t *testing.T) {
+	type reader struct {
+		// where is the workflow and the job.
+		where string
+		// names are the environment names the step gives the key.
+		names []string
+	}
+	var readers []reader
+	for workflow := range workflows(t) {
+		for jobName, job := range jobs(t, workflow) {
+			steps := get(job, "steps")
+			if steps == nil {
+				continue
+			}
+			for _, step := range steps.Content {
+				if !readsAMOSecret(step) {
+					continue
+				}
+				env := get(step, "env")
+				var names []string
+				if env != nil {
+					for i := 0; i+1 < len(env.Content); i += 2 {
+						names = append(names, env.Content[i].Value)
+					}
+				}
+				readers = append(readers, reader{where: workflow + "/" + jobName, names: names})
+			}
+		}
+	}
+	if len(readers) != 2 {
+		t.Fatalf("the AMO key is read in %d steps, want 2: %v", len(readers), readers)
+	}
+	want := map[string][]string{
+		"amo-validate.yml/validate": {"AMO_JWT_ISSUER", "AMO_JWT_SECRET"},
+		"release.yml/sign":          {"WEB_EXT_API_KEY", "WEB_EXT_API_SECRET"},
+	}
+	for _, got := range readers {
+		if strings.Join(got.names, ",") != strings.Join(want[got.where], ",") {
+			t.Errorf("%s reads the key as %v, want %v", got.where, got.names, want[got.where])
+		}
+	}
+}
+
+// TestSignerToolingIsLockedAndSecretless checks the release's split: a
+// secretless job installs the lockfile's tools with no install scripts, and the
+// signing job runs that tooling from its artifact, with no checkout and no
+// `npm install`, and sends the source archive.
+func TestSignerToolingIsLockedAndSecretless(t *testing.T) {
+	release := jobs(t, "release.yml")
+	signer, sign := release["signer"], release["sign"]
+	if signer == nil || sign == nil {
+		t.Fatal("release.yml has no job signer or sign")
+	}
+	if readsAMOSecret(signer) {
+		t.Error("the signer's job reads the AMO key")
+	}
+	if len(checkoutSteps(signer)) != 1 {
+		t.Error("the signer's job does not check out the repository's lockfile")
+	}
+	signerScripts := runScripts(signer)
+	for _, want := range []string{"--frozen-lockfile", "--ignore-scripts", "--node-linker=hoisted"} {
+		if !scriptHolds(signerScripts, want) {
+			t.Errorf("the signer's install lacks %s", want)
+		}
+	}
+	if len(checkoutSteps(sign)) != 0 {
+		t.Error("the signing job checks out code")
+	}
+	signScripts := runScripts(sign)
+	if !scriptHolds(signScripts, "web-ext.js") || !scriptHolds(signScripts, " sign") {
+		t.Error("the signing job runs no web-ext sign")
+	}
+	if !scriptHolds(signScripts, "--upload-source-code") {
+		t.Error("the signing job sends no source archive")
+	}
+	for _, banned := range []string{"npm install", "pnpm install", "npm ci"} {
+		if scriptHolds(signScripts, banned) {
+			t.Errorf("the signing job installs a package with %q, and its tools come from the signer's artifact", banned)
+		}
+	}
+	// The tooling and the source arrive from the 2 secretless jobs, not from the
+	// unsigned build.
+	var downloaded []string
+	for _, step := range get(sign, "steps").Content {
+		with := get(step, "with")
+		if with == nil {
+			continue
+		}
+		if name := get(with, "name"); name != nil {
+			downloaded = append(downloaded, name.Value)
+		}
+	}
+	for _, want := range []string{"signer", "extension-source", "extension-firefox-unsigned"} {
+		if !slicesContains(downloaded, want) {
+			t.Errorf("the signing job does not download the %s artifact", want)
+		}
+	}
+}
+
+// TestFirefoxESRIsAPinnedMozillaArchive checks the signed add-on's check: it
+// installs Mozilla's own ESR archive, verified by the SHA-256 that the workflow
+// pins, keeps signatures required, and installs no distribution's firefox-esr,
+// whose apt source no longer holds it.
+func TestFirefoxESRIsAPinnedMozillaArchive(t *testing.T) {
+	check := jobs(t, "release.yml")["check"]
+	if check == nil {
+		t.Fatal("release.yml has no job check")
+	}
+	root := workflows(t)["release.yml"]
+	env := get(root, "env")
+	var url, sum string
+	for i := 0; env != nil && i+1 < len(env.Content); i += 2 {
+		switch env.Content[i].Value {
+		case "ESR_URL":
+			url = env.Content[i+1].Value
+		case "ESR_SHA256":
+			sum = env.Content[i+1].Value
+		}
+	}
+	if !strings.HasPrefix(url, "https://archive.mozilla.org/pub/firefox/releases/") || !strings.Contains(url, "esr/") {
+		t.Errorf("the check's Firefox URL is %q, want Mozilla's ESR archive", url)
+	}
+	if len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
+		t.Errorf("the check's SHA-256 is %q, want 64 lower-case hex digits", sum)
+	}
+	scripts := runScripts(check)
+	if !scriptHolds(scripts, "sha256sum -c -") {
+		t.Error("the check installs Mozilla's archive without verifying its SHA-256")
+	}
+	if !scriptHolds(scripts, `xpinstall.signatures.required", true)`) {
+		t.Error("the check's profile does not require signatures")
+	}
+	for _, script := range scripts {
+		for _, line := range strings.Split(script, "\n") {
+			if strings.Contains(line, "apt-get install") && strings.Contains(line, "firefox") {
+				t.Errorf("the check installs a distribution's Firefox: %s", strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// TestSourceArchiveComesFromTheTaggedCommit checks the source Mozilla reviews:
+// the build job archives the tagged commit's extension directory, and the
+// signing job sends that archive without executing it.
+func TestSourceArchiveComesFromTheTaggedCommit(t *testing.T) {
+	build := jobs(t, "release.yml")["build"]
+	if build == nil {
+		t.Fatal("release.yml has no job build")
+	}
+	scripts := runScripts(build)
+	if !scriptHolds(scripts, "git archive") || !scriptHolds(scripts, "HEAD extension") {
+		t.Error("the build job archives no source from the tagged commit")
+	}
+	if !scriptHolds(scripts, "SOURCE.md") {
+		t.Error("the build job checks for no build instructions in the archive")
+	}
+}
+
+// slicesContains reports whether 1 list holds 1 value.
+func slicesContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestReleaseSigningPrecedesPackaging checks the release's order: the build job
+// holds no secret and compiles the unsigned extension, the signing job sends it
+// and times out, and the package is built only after the signed archive came
+// back.
+func TestReleaseSigningPrecedesPackaging(t *testing.T) {
+	release := jobs(t, "release.yml")
+	build, sign, check, pkg := release["build"], release["sign"], release["check"], release["package"]
+	if build == nil || sign == nil || check == nil || pkg == nil {
+		t.Fatalf("release.yml has no job build, sign, check or package")
+	}
+	if readsAMOSecret(build) || readsAMOSecret(check) || readsAMOSecret(pkg) {
+		t.Error("a release job that builds from the repository reads an AMO secret")
+	}
+	if needs := needsOf(t, sign); !slices.Contains(needs, "build") {
+		t.Errorf("the signing job needs %v, want build", needs)
+	}
+	if needs := needsOf(t, pkg); !slices.Contains(needs, "sign") || !slices.Contains(needs, "check") {
+		t.Errorf("the package job needs %v, want sign and check, so a failed or timed-out signing builds nothing", needs)
+	}
+	if !scriptHolds(runScripts(sign), "timeout") || !scriptHolds(runScripts(sign), "web-ext sign") {
+		t.Error("the signing job runs no timed web-ext sign")
+	}
+	if !scriptHolds(runScripts(pkg), "make deb") {
+		t.Error("the package job runs no make deb")
+	}
+}
+
+// needsOf returns the job names in 1 job's needs list.
+func needsOf(t *testing.T, job *yaml.Node) []string {
+	t.Helper()
+	node := get(job, "needs")
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.ScalarNode {
+		return []string{node.Value}
+	}
+	var out []string
+	for _, item := range node.Content {
+		out = append(out, item.Value)
+	}
+	return out
+}
+
+// TestSignerArchiveDigestIsBound checks the signing job's trust in the signer
+// archive: the digest is the signer job's own output, the signing job hashes
+// the archive against it before it unpacks anything, and the check runs with no
+// key in reach.
+func TestSignerArchiveDigestIsBound(t *testing.T) {
+	release := jobs(t, "release.yml")
+	signer, sign := release["signer"], release["sign"]
+	if signer == nil || sign == nil {
+		t.Fatal("release.yml has no job signer or sign")
+	}
+	outputs := get(signer, "outputs")
+	if outputs == nil || get(outputs, "signer-sha256") == nil {
+		t.Fatal("the signer job publishes no signer-sha256 output")
+	}
+	source := get(outputs, "signer-sha256").Value
+	if !strings.HasPrefix(source, "${{ steps.") || !strings.HasSuffix(source, ".outputs.sha256 }}") {
+		t.Errorf("the signer digest comes from %q, want a step output of the signer job", source)
+	}
+	if readsAMOSecret(signer) {
+		t.Error("the signer's job holds the AMO key")
+	}
+
+	const check = "Check the signer archive's digest"
+	const unpack = "Unpack the signer's tools"
+	const signing = "Sign"
+	checkIndex := stepIndex(t, sign, check)
+	if checkIndex > stepIndex(t, sign, unpack) {
+		t.Error("the digest is checked after the archive is unpacked")
+	}
+	if checkIndex > stepIndex(t, sign, signing) {
+		t.Error("the digest is checked after the key is in reach")
+	}
+	step := stepByName(t, sign, check)
+	if readsAMOSecret(step) {
+		t.Error("the digest check holds the AMO key")
+	}
+	env := get(step, "env")
+	if env == nil || get(env, "SIGNER_SHA256") == nil {
+		t.Fatal("the digest check takes no SIGNER_SHA256")
+	}
+	if got, want := get(env, "SIGNER_SHA256").Value, "${{ needs.signer.outputs.signer-sha256 }}"; got != want {
+		t.Errorf("the expected digest is %q, want %q", got, want)
+	}
+	if needs := needsOf(t, sign); !slices.Contains(needs, "signer") {
+		t.Errorf("the signing job needs %v, and its digest comes from signer", needs)
+	}
+	if !scriptHolds(runScripts(sign), `sha256sum signer/signer.tar.gz`) {
+		t.Error("the signing job does not hash the archive it received")
+	}
+}
+
+// TestSignerArchiveTamperIsRefused checks the digest check on its own: a
+// matching digest passes, and a modified archive, a missing digest or an
+// upper-case digest is refused.
+func TestSignerArchiveTamperIsRefused(t *testing.T) {
+	sign := jobs(t, "release.yml")["sign"]
+	script := runOf(t, stepByName(t, sign, "Check the signer archive's digest"))
+	const name = "signer/signer.tar.gz"
+	const good = "the signer's tools"
+	cases := []struct {
+		// name names the input.
+		name string
+		// body is the archive's content.
+		body string
+		// none sends no digest.
+		none bool
+		// other sends a digest of another body.
+		other bool
+		// upper sends the digest in upper case.
+		upper bool
+		// ok is whether the check must pass.
+		ok bool
+	}{
+		{name: "a matching digest", body: good, ok: true},
+		{name: "a modified archive", body: good + ", plus 1 byte", other: true},
+		{name: "no digest", body: good, none: true},
+		{name: "an upper-case digest", body: good, upper: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(test.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256([]byte(test.body))
+			if test.other {
+				sum = sha256.Sum256([]byte(good))
+			}
+			digest := hex.EncodeToString(sum[:])
+			if test.none {
+				digest = ""
+			}
+			if test.upper {
+				digest = strings.ToUpper(digest)
+			}
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "SIGNER_SHA256="+digest)
+			err := cmd.Run()
+			switch {
+			case test.ok && err != nil:
+				t.Fatalf("a matching archive is refused: %v", err)
+			case !test.ok && err == nil:
+				t.Fatal("the check passes, and it must refuse")
+			}
+		})
 	}
 }
