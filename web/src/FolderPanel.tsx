@@ -1,7 +1,7 @@
 // FolderPanel.tsx is the folder list of the list view: a tree in a wide
 // window, a select in a narrow 1, and the folder's own actions.
 
-import { IconButton } from "@frostyard/lodge-ui/react";
+import { IconButton } from "@frostyard/frostui/react";
 import { Bookmark, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import type { Folder } from "./api";
 import { ErrorLine } from "./ErrorLine";

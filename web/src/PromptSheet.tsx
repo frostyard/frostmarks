@@ -1,7 +1,7 @@
 // PromptSheet.tsx asks for 1 text, such as a folder's path, and shows why the
 // call failed while it stays open.
 
-import { Sheet } from "@frostyard/lodge-ui/react";
+import { Sheet } from "@frostyard/frostui/react";
 import { type FormEvent, useState } from "react";
 import { errorText } from "./api";
 import { TextField } from "./fields";

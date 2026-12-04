@@ -3,8 +3,8 @@
 // loads it (lodge docs/specs/lodge-client.md).
 import "./styles/app.css";
 
+import { followLodge } from "@frostyard/frostui/theme";
 import { connectLodge } from "@frostyard/lodge-client";
-import { followLodge } from "@frostyard/lodge-ui/theme";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

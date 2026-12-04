@@ -63,9 +63,10 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
 - `extension/`: the browser extension in TypeScript, built in the nsl machine
   with `make extension-check` and `make extension-build`
   ([design/browser-extension.md](docs/design/browser-extension.md)).
-- `web/`: the web UI on lodge: React with `@frostyard/lodge-ui` and
-  `@frostyard/lodge-client`, and the Connect client that `protoc-gen-es` writes
-  into `web/src/gen/` ([ADR-0008](docs/adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)).
+- `web/`: the web UI on lodge: React with `@frostyard/frostui` (the suite's
+  `suite/web` package) and `@frostyard/lodge-client`, and the Connect client
+  that `protoc-gen-es` writes into `web/src/gen/`
+  ([ADR-0008](docs/adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)).
 - `internal/paths/`: the state directory and the socket path.
 - `internal/e2e/`: the tests of the whole app, over a real socket in a
   temporary directory.
@@ -210,8 +211,9 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   or GitHub > frostyard/frostmarks > Tags.
 - Internal dependencies: `github.com/frostyard/hearth` in `go.mod`, as a
   `require` and as the `tool`s of its CLI and its 4 plugins;
-  `@frostyard/lodge-client` and `@frostyard/lodge-ui` in `web/package.json`,
-  each a frostyard/lodge tag (`client/vX.Y.Z`, `ui/vX.Y.Z`);
+  `@frostyard/lodge-client` in `web/package.json`, a frostyard/lodge tag
+  (`client/vX.Y.Z`), and `@frostyard/frostui` there, a frostyard/frostui tag
+  (`suite/vX.Y.Z&path:suite/web`);
   `.github/workflows/risk-paths.yml` pins frostyard/core's
   `.github/workflows/pr-triage.yml` at a commit, since core has no release
   tags.

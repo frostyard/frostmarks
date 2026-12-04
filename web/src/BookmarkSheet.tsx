@@ -1,7 +1,7 @@
 // BookmarkSheet.tsx adds 1 bookmark, or changes 1: its URL, title, notes,
 // tags and folder. It shows the API's error text and stays open on failure.
 
-import { Sheet } from "@frostyard/lodge-ui/react";
+import { Sheet } from "@frostyard/frostui/react";
 import { type FormEvent, useState } from "react";
 import { type Bookmark, errorText, type Folder, type MarksAPI } from "./api";
 import { TextAreaField, TextField } from "./fields";

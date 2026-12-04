@@ -1,8 +1,8 @@
 // ListView.tsx is the app's main view: the folders, the search field and the
 // rows of 1 folder, with the sheets that add, change and delete them.
 
+import { IconButton, useNarrow } from "@frostyard/frostui/react";
 import type { Lodge } from "@frostyard/lodge-client";
-import { IconButton, useNarrow } from "@frostyard/lodge-ui/react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { type Bookmark, errorText, type Folder, type MarksAPI } from "./api";
