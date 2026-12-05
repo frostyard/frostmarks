@@ -11,8 +11,8 @@
 // selector or a value that changed fails it. It counts the rules it checked.
 //
 // usage: node scripts/check-dialog-css.mjs [dist-dir]   (dist by default)
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 
 // sheetClass is the rule's selector. The class names are joined at run time on
 // purpose: Tailwind scans every file in web/ that git does not ignore, so a
@@ -38,43 +38,52 @@ function fail(lines) {
 /** compact removes the whitespace that a formatter or a minifier adds. */
 const compact = (text) => text.replace(/\s+/g, "");
 
-/** cssFiles lists every file under dir whose name ends in .css. */
-function cssFiles(dir) {
-  const found = [];
-  for (const entry of readdirSync(dir)) {
-    const path = join(dir, entry);
-    if (statSync(path).isDirectory()) found.push(...cssFiles(path));
-    else if (entry.endsWith(".css")) found.push(path);
-  }
-  return found;
-}
+// APP_BASE is the base that web/vite.config.ts builds the app for: lodge
+// serves the build at /app/marks/. The stylesheet is resolved against it, so
+// the check reads the file that the app's URL gets, not any file of that name
+// somewhere in the build.
+const APP_BASE = "/app/marks/";
 
 const dist = process.argv[2] ?? "dist";
 
 let html;
 try {
-  html = readFileSync(join(dist, "index.html"), "utf8");
+  html = readFileSync(resolve(dist, "index.html"), "utf8");
 } catch {
   fail([`check-dialog-css: ${dist}/index.html is missing: build the app before the check`]);
 }
 
 // The production app loads the stylesheet that index.html links, so the check
-// reads that file, not just any CSS in the build.
+// reads that exact asset.
 const link = html.match(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+\.css)"/);
 if (link === null) {
   fail([`check-dialog-css: ${dist}/index.html links no stylesheet: the app would load no CSS`]);
 }
-const wanted = basename(link[1]);
-const files = cssFiles(dist);
-const cssPath = files.find((file) => basename(file) === wanted);
-if (cssPath === undefined) {
+const href = link[1];
+if (!href.startsWith(APP_BASE)) {
   fail([
-    `check-dialog-css: ${dist}/index.html links ${wanted}, which is not in the build`,
-    `  the build holds: ${files.length === 0 ? "no CSS file" : files.map((file) => basename(file)).join(", ")}`,
+    `check-dialog-css: ${dist}/index.html links ${href}, which is not under the app base ${APP_BASE}`,
+    "  the app's base is web/vite.config.ts's build.base; the link and the base must agree.",
+  ]);
+}
+const cssPath = resolve(dist, href.slice(APP_BASE.length));
+const root = resolve(dist);
+if (!cssPath.startsWith(root + sep)) {
+  fail([
+    `check-dialog-css: ${href} resolves to ${cssPath}, outside the build ${root}`,
+    "  the app would load no stylesheet; the link must name a file inside the build.",
+  ]);
+}
+let css;
+try {
+  css = readFileSync(cssPath, "utf8");
+} catch {
+  fail([
+    `check-dialog-css: ${dist}/index.html links ${href}, but ${cssPath} is not in the build`,
+    "  the app would get a 404 for its stylesheet; run the production build and make the link match it.",
   ]);
 }
 
-const css = readFileSync(cssPath, "utf8");
 // Every declaration block, including one inside @media or @layer: enough for a
 // utility rule, with no CSS parser and no dependency.
 const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
@@ -92,7 +101,7 @@ for (const rule of RULES) {
   if (!found) missing.push(rule);
 }
 
-const shown = basename(cssPath);
+const shown = href;
 if (missing.length > 0) {
   fail([
     `check-dialog-css: ${missing.length} of ${RULES.length} sheet rules are missing from ${shown}`,

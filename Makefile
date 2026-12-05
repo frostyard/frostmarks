@@ -147,10 +147,10 @@ web-build: ## Build the web UI into web/dist, for /app/marks/ (nsl)
 
 # web-check reads web/src, so it passes when the production build drops the
 # suite's utilities: a wrong @source in web/src/styles/app.css still lints,
-# typechecks and tests green. This gate builds the app as web-build does and
-# checks the emitted CSS of FrostUI's Sheet (frostmarks#53).
-web-css-check: ## Build the web UI and check the Sheet's backdrop, stacking and frame rules in the emitted CSS (nsl)
-	$(IN_NSL) '$(WEB_ENV) && pnpm run build && node scripts/check-dialog-css.mjs dist'
+# typechecks and tests green. This gate runs web-build's recipe and checks the
+# emitted CSS of FrostUI's Sheet (frostmarks#53).
+web-css-check: web-build ## Build the web UI (as web-build) and check the Sheet's backdrop, stacking and frame rules in the emitted CSS (nsl)
+	$(IN_NSL) 'export GIT_CEILING_DIRECTORIES="$$PWD" && cd web && node scripts/check-dialog-css.mjs dist'
 
 web-generate: ## Write web/src/gen from the proto with protoc-gen-es (nsl)
 	$(IN_NSL) '$(WEB_ENV) && rm -rf src/gen && $(WEB_GENERATE)'
