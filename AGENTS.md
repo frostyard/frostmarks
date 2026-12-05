@@ -182,7 +182,7 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
 - `make bump` is the only way to push a `vX.Y.Z` tag. It runs on `main` when the
   tree is clean and equal to `origin/main`, runs `make check`, takes the version
   from `svu next`, and pushes an annotated tag. svu reads only `vX.Y.Z` tags
-  (`.svu.yml`), so the first release is `v0.1.0`.
+  (`.svu.yml`).
 - The series is `vX.Y.Z`, from semver on the changes since the last tag.
 - `.github/workflows/amo-validate.yml` validates 1 commit's Firefox archive at
   Mozilla without releasing it: a manual run on `main` with a commit SHA, whose
