@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-04",
+  "scope": "internal/workflowcheck",
+  "correction": "A guard that reads a Makefile target must take its prerequisites from the live target line before the first '#' and its commands from the TAB-indented recipe: a field scan of the whole line or the next arbitrary line reads a '##' help comment or a column-zero commented-out command as if Make ran it",
+  "evidence": "frostyard/frostmarks#53, review round 2 of head a0276c97c0e399b15c870ccf4a3c62d416760805, finding 1",
+  "promoted_to": "internal/workflowcheck/web_css_test.go"
+}
