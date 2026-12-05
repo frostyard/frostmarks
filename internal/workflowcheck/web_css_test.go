@@ -64,28 +64,12 @@ func TestWebCSSGuardIsInCIPR(t *testing.T) {
 		t.Errorf("web-css-check depends on %q, want web-build", buildPrereqs)
 	}
 
-	// The checker must run as a live command, not skipped and not masked, and
-	// the target must not build the app its own way.
-	const checker = "scripts/check-dialog-css.mjs dist"
-	runs := false
-	for _, command := range recipe {
-		if strings.HasPrefix(command, "-") {
-			t.Errorf("web-css-check ignores a failure with %q", command)
-		}
-		if strings.Contains(command, "|| true") {
-			t.Errorf("web-css-check masks a failure with %q", command)
-		}
-		if strings.Contains(command, checker) {
-			runs = true
-		}
-		for _, build := range []string{"vite build", "pnpm run build", "tsc "} {
-			if strings.Contains(command, build) {
-				t.Errorf("web-css-check builds the app itself with %q, want web-build's recipe", command)
-			}
-		}
-	}
-	if !runs {
-		t.Errorf("web-css-check runs no live %s command: its recipe is %q", checker, recipe)
+	// The target has 1 recipe: the check, alone. An exact comparison keeps a
+	// shell comment, an echo of the command, an ignored status, a "|| true" and
+	// a recipe-local build from passing as the check.
+	const want = `$(IN_NSL) 'export GIT_CEILING_DIRECTORIES="$$PWD" && cd web && node scripts/check-dialog-css.mjs dist'`
+	if len(recipe) != 1 || recipe[0] != want {
+		t.Errorf("web-css-check's recipe is %q, want exactly %q", recipe, want)
 	}
 
 	if _, err := os.Stat(filepath.Join("..", "..", "web", "scripts", "check-dialog-css.mjs")); err != nil {
