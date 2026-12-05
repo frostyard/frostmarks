@@ -1,4 +1,4 @@
-.PHONY: help build fmt lint lint-version-check test race cross verify generate gen-check manifest-check corrections-base vulncheck check ci clean web-check web-build web-generate web-fmt extension-check extension-build deb deb-check site site-serve bump svu-version-check
+.PHONY: help build fmt lint lint-version-check test race cross verify generate gen-check manifest-check corrections-base vulncheck check ci clean web-check web-build web-css-check web-generate web-fmt extension-check extension-build deb deb-check site site-serve bump svu-version-check
 
 # The version that make bump gives the next tag, and that make build writes into
 # the commands.
@@ -122,7 +122,7 @@ vulncheck: ## Report reachable vulnerabilities (govulncheck; needs the network)
 
 check: fmt verify ## Format, then verify (the developer gate)
 
-ci: verify gen-check race cross corrections-base manifest-check web-check extension-check extension-lint ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
+ci: verify gen-check race cross corrections-base manifest-check web-check web-css-check extension-check extension-lint ## verify plus the generated code, race, cross-builds, corrections, the manifest diff, the web UI and the extension (nsl)
 
 clean: ## Remove build output
 	rm -rf build dist coverage.out coverage.html
@@ -144,6 +144,13 @@ web-check: ## Lint (Biome), typecheck and test web/, and compare web/src/gen wit
 
 web-build: ## Build the web UI into web/dist, for /app/marks/ (nsl)
 	$(IN_NSL) '$(WEB_ENV) && pnpm run build'
+
+# web-check reads web/src, so it passes when the production build drops the
+# suite's utilities: a wrong @source in web/src/styles/app.css still lints,
+# typechecks and tests green. This gate runs web-build's recipe and checks the
+# emitted CSS of FrostUI's Sheet (frostmarks#53).
+web-css-check: web-build ## Build the web UI (as web-build) and check the Sheet's backdrop, stacking and frame rules in the emitted CSS (nsl)
+	$(IN_NSL) 'export GIT_CEILING_DIRECTORIES="$$PWD" && cd web && node scripts/check-dialog-css.mjs dist'
 
 web-generate: ## Write web/src/gen from the proto with protoc-gen-es (nsl)
 	$(IN_NSL) '$(WEB_ENV) && rm -rf src/gen && $(WEB_GENERATE)'
