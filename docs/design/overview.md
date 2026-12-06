@@ -115,7 +115,9 @@ agent ───OAuth────▶  └──── /gateway/mcp (marks_*)   �
 
 ### The web UI
 
-`web/` is a React app with lodge's UI package and frame protocol
+`web/` is a React app with the FrostUI suite's web package
+`@frostyard/frostui` (from `suite/v*`) and the lodge frame protocol from
+`@frostyard/lodge-client`
 ([ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)). It calls
 the API with a Connect client that `protoc-gen-es` generates into `web/src/gen/`,
 over `/app/marks/connect/`, where lodge gives the signed-in person every
