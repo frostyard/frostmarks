@@ -57,7 +57,7 @@ go install github.com/frostyard/frostmarks/cmd/marksctl@v0.2.1
 
 ## Updates
 
-To move to the newest code, install both commands again with `@latest`, then
+To move to the newest release, install both commands again with `@latest`, then
 restart `frostmarksd`:
 
 ```sh
