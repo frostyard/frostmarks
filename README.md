@@ -34,8 +34,8 @@ read and file them.
 
 ## Install
 
-frostmarks is pre-release, so it has no tagged release yet. Install both
-commands from the module:
+frostmarks publishes each release as a `vX.Y.Z` tag, so `@latest` installs the
+newest release. Install both commands from the module:
 
 ```sh
 go install github.com/frostyard/frostmarks/cmd/frostmarksd@latest

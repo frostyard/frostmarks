@@ -2,11 +2,9 @@
 
 ## Supported versions
 
-frostmarks is pre-release: it has no tagged release yet. Only the `main` branch
-gets fixes until the first tag.
-
-After the first tag, the latest `v0` tag and `main` get fixes. A security fix
-lands on `main` first, and a later tag carries it.
+frostmarks is pre-release, and it publishes tagged releases: the latest `v0`
+tag and `main` get fixes. A security fix lands on `main` first, and a later tag
+carries it.
 
 ## Reporting a vulnerability
 
