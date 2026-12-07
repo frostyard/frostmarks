@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": "internal/workflowcheck TestFinishFetchSendsTheCredentialOnlyToAMO",
+  "correction": "The fetch fixture must catch a removed hostname or scheme check: assert the refusal reason for look-alike hosts, ports, userinfo and scheme, and point plain HTTP at a counting server that sees no request",
+  "evidence": "d1207-1 cross-review round 2, B2; the TLS origin and redirect guards stay",
+  "promoted_to": "internal/workflowcheck/release_finish_test.go"
+}

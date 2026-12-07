@@ -47,8 +47,8 @@ func fakeBins(t *testing.T, dir string) string {
 	if err := os.MkdirAll(bins, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	git := "#!/bin/sh\ncase \"$1 $2\" in\n  \"ls-remote --heads\") [ \"${FAKE_BRANCH}\" = 1 ] && echo refs/heads/v0.3.0; exit 0 ;;\n  \"rev-parse HEAD\") echo \"$FAKE_HEAD\"; exit 0 ;;\nesac\ncase \"$1\" in\n  rev-parse) case \"$2\" in *'^{commit}') echo \"$FAKE_TAG_COMMIT\" ;; *) echo \"$FAKE_HEAD\" ;; esac ;;\n  merge-base) exit \"${FAKE_ANCESTOR:-0}\" ;;\nesac\nexit 0\n"
-	for name, body := range map[string]string{"git": git, "curl": "#!/bin/sh\nprintf '%s' \"$FAKE_CODE\"\n"} {
+	git := "#!/bin/sh\ncase \"$1 $2\" in\n  \"ls-remote --heads\") [ \"${FAKE_BRANCH}\" = 1 ] && echo refs/heads/v0.3.0; exit 0 ;;\n  \"ls-remote --tags\") [ \"$FAKE_GIT\" = 1 ] && exit 1; [ -n \"$FAKE_TAGS\" ] && printf '%s\\trefs/tags/v0.3.0\\n' \"$FAKE_TAGS\"; [ -n \"$FAKE_PEELED\" ] && printf '%s\\trefs/tags/v0.3.0^{}\\n' \"$FAKE_PEELED\"; exit 0 ;;\n  \"rev-parse HEAD\") echo \"$FAKE_HEAD\"; exit 0 ;;\nesac\ncase \"$1\" in\n  rev-parse) case \"$2\" in *'^{commit}') echo \"$FAKE_TAG_COMMIT\" ;; *) echo \"$FAKE_HEAD\" ;; esac ;;\n  merge-base) exit \"${FAKE_ANCESTOR:-0}\" ;;\nesac\nexit 0\n"
+	for name, body := range map[string]string{"git": git, "curl": "#!/bin/sh\nprintf '%s' \"$FAKE_CODE\"\n", "sha256sum": "#!/bin/sh\nexit \"${FAKE_SHA:-0}\"\n", "go": "#!/bin/sh\nexit \"${FAKE_GO:-0}\"\n"} {
 		if err := os.WriteFile(filepath.Join(bins, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -128,6 +128,26 @@ func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
 			}
 		})
 	}
+	for name, env := range map[string]map[string]string{
+		"a lightweight tag": {"FAKE_TAGS": "aa"},
+		"an annotated tag":  {"FAKE_TAGS": "bb", "FAKE_PEELED": "aa"},
+		"a moved tag":       {"FAKE_TAGS": "bb"},
+		"a missing tag":     {},
+		"a lookup error":    {"FAKE_GIT": "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.env["PATH"] = fakeBins(t, f.dir) + ":" + os.Getenv("PATH")
+			f.env["TAG"], f.env["SOURCE_SHA"], f.env["FAKE_HEAD"], f.env["GITHUB_REPOSITORY"] = "v0.3.0", "aa", "aa", "o/r"
+			for key, value := range env {
+				f.env[key] = value
+			}
+			ok := name == "a lightweight tag" || name == "an annotated tag"
+			if _, err := f.run(runOf(t, stepByName(t, jobs(t, "release-pipeline.yml")["package"], "Bind the package build to the tag"))); (err == nil) != ok {
+				t.Errorf("%s returned %v, want ok=%v", name, err, ok)
+			}
+		})
+	}
 }
 
 func TestFinishSubmitsNothing(t *testing.T) {
@@ -153,15 +173,15 @@ func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 		}
 	}
 	release := jobs(t, "release-pipeline.yml")["release"]
-	mustHold(t, runOf(t, stepByName(t, release, "Refuse a tag that already has a release")), "releases/tags", "404", "200", "exit 1")
+	mustHold(t, runOf(t, stepByName(t, release, "Refuse a moved tag or an existing release")), "releases/tags", "404", "200", "exit 1", "the tag moved after the build")
 	if !scriptHolds(runScripts(release), "--verify-tag") {
 		t.Error("the release job creates a release for a tag that is not there")
 	}
 	for code, ok := range map[string]bool{"404": true, "200": false, "500": false} {
 		f := newFixture(t)
 		f.env["PATH"] = fakeBins(t, f.dir) + ":" + os.Getenv("PATH")
-		f.env["FAKE_CODE"], f.env["TAG"], f.env["GH_TOKEN"], f.env["GITHUB_REPOSITORY"] = code, "v0.3.0", "t", "o/r"
-		if _, err := f.run(runOf(t, stepByName(t, release, "Refuse a tag that already has a release"))); (err == nil) != ok {
+		f.env["FAKE_CODE"], f.env["TAG"], f.env["SOURCE_SHA"], f.env["FAKE_TAGS"], f.env["GH_TOKEN"], f.env["GITHUB_REPOSITORY"] = code, "v0.3.0", "aa", "aa", "t", "o/r"
+		if _, err := f.run(runOf(t, stepByName(t, release, "Refuse a moved tag or an existing release"))); (err == nil) != ok {
 			t.Errorf("the release refusal with %s returned %v", code, err)
 		}
 	}
@@ -184,11 +204,6 @@ func newFixture(t *testing.T) *fixture {
 	}}
 	for _, path := range []string{f.runner, f.workspace, filepath.Join(f.workspace, "dist")} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, path := range []string{f.env["GITHUB_OUTPUT"], f.env["GITHUB_STEP_SUMMARY"]} {
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -432,25 +447,23 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 	}
 	cases := []struct {
 		name string
+		want string
 		body func(*http.Request) (int, string)
 	}{
-		{"a channel mismatch", detail("listed", "0.3.0", "public", good)},
-		{"a version mismatch", detail("unlisted", "0.3.1", "public", good)},
-		{"an unsigned file", detail("unlisted", "0.3.0", "unreviewed", good)},
-		{"a digest mismatch", detail("unlisted", "0.3.0", "public", digestOf([]byte("other")))},
-		{"a privileged-signed file", func(r *http.Request) (int, string) {
+		{"a channel mismatch", "", detail("listed", "0.3.0", "public", good)},
+		{"a version mismatch", "", detail("unlisted", "0.3.1", "public", good)},
+		{"an unsigned file", "", detail("unlisted", "0.3.0", "unreviewed", good)},
+		{"a digest mismatch", "", detail("unlisted", "0.3.0", "public", digestOf([]byte("other")))},
+		{"a privileged-signed file", "", func(r *http.Request) (int, string) {
 			return 200, versionDetailWith("unlisted", "0.3.0", "public", good, same(r), true)
 		}},
-		{"no signing evidence", func(r *http.Request) (int, string) {
-			return 200, versionDetailWith("unlisted", "0.3.0", "public", good, same(r), nil)
+		{"a look-alike host", "not on Mozilla's own host", func(r *http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, "https://"+strings.Split(r.Host, ":")[0]+".example/file.xpi")
 		}},
-		{"an http URL", func(r *http.Request) (int, string) {
-			return 200, versionDetail("unlisted", "0.3.0", "public", good, "http://"+r.Host+"/file.xpi")
-		}},
-		{"a URL with userinfo", func(r *http.Request) (int, string) {
+		{"a URL with userinfo", "not plain HTTPS", func(r *http.Request) (int, string) {
 			return 200, versionDetail("unlisted", "0.3.0", "public", good, "https://u:p@"+r.Host+"/file.xpi")
 		}},
-		{"another port", func(r *http.Request) (int, string) {
+		{"another port", "not on Mozilla's own host", func(r *http.Request) (int, string) {
 			return 200, versionDetail("unlisted", "0.3.0", "public", good, "https://"+strings.Split(r.Host, ":")[0]+":8443/file.xpi")
 		}},
 	}
@@ -475,11 +488,30 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			api := newAPI(t, test.body, serveFile)
-			if _, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil); err == nil {
-				t.Fatalf("the step passes, and it must fail\n%s", out)
+			_, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil)
+			if err == nil || (test.want != "" && !strings.Contains(out, test.want)) {
+				t.Fatalf("the step is not refused for %q: %v\n%s", test.want, err, out)
 			}
 		})
 	}
+	t.Run("a plain HTTP file URL", func(t *testing.T) {
+		var plain atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			plain.Add(1)
+			_, _ = w.Write(body)
+		}))
+		defer server.Close()
+		api := newAPI(t, func(*http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, server.URL+"/file.xpi")
+		}, serveFile)
+		_, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil)
+		if err == nil || !strings.Contains(out, "not plain HTTPS") {
+			t.Fatalf("a plain HTTP URL is not refused for its scheme: %v\n%s", err, out)
+		}
+		if plain.Load() != 0 {
+			t.Errorf("the plain HTTP origin is contacted %d times", plain.Load())
+		}
+	})
 	t.Run("a redirect to another origin", func(t *testing.T) {
 		var second atomic.Int64
 		target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -575,8 +607,43 @@ func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
 			ref = get(with, "ref").Value
 		}
 	}
-	if ref != "refs/tags/${{ inputs.tag }}" {
-		t.Errorf("the package job checks out %q, want the qualified tag", ref)
+	if ref != "${{ inputs.source-sha }}" {
+		t.Errorf("the package job checks out %q, want the source SHA", ref)
 	}
-	mustHold(t, runOf(t, stepByName(t, callee["package"], "Bind the package build to the tag")), `refs/tags/${TAG}^{commit}`)
+	mustHold(t, runOf(t, stepByName(t, callee["package"], "Bind the package build to the tag")), `git ls-remote --tags origin`, `refs/tags/${TAG}^{}`, `"$SOURCE_SHA"`)
+	input := get(get(get(workflows(t)["release-pipeline.yml"], "on"), "workflow_call"), "inputs")
+	if got := get(get(input, "source-sha"), "required"); got == nil || got.Value != "true" {
+		t.Error("the pipeline does not require source-sha")
+	}
+	for name, want := range map[string]string{"release.yml": "${{ github.sha }}", "release-finish.yml": "${{ needs.build.outputs.sha }}"} {
+		if got := get(get(jobs(t, name)["pipeline"], "with"), "source-sha"); got == nil || got.Value != want {
+			t.Errorf("%s passes source-sha %v, want %q", name, got, want)
+		}
+	}
+	for _, jobName := range []string{"check", "package", "release"} {
+		for _, step := range get(callee[jobName], "steps").Content {
+			if get(step, "if") != nil {
+				t.Errorf("a step of the shared %s job has an if", jobName)
+			}
+		}
+	}
+	compare := runOf(t, stepByName(t, callee["check"], "Compare the signed archive with the rebuild"))
+	for name, test := range map[string]struct {
+		sha, goRun string
+		ok         bool
+	}{
+		"a sidecar failure":    {"1", "0", false},
+		"a comparator failure": {"0", "1", false},
+		"a matching archive":   {"0", "0", true},
+	} {
+		f := newFixture(t)
+		f.write("dist/frostmarks-firefox.xpi", "xpi")
+		f.write("dist/frostmarks-firefox.xpi.sha256", "00  dist/frostmarks-firefox.xpi\n")
+		f.write("rebuilt/firefox/manifest.json", "{}\n")
+		f.env["PATH"] = fakeBins(t, f.dir) + ":" + os.Getenv("PATH")
+		f.env["FAKE_SHA"], f.env["FAKE_GO"] = test.sha, test.goRun
+		if _, err := f.run(compare); (err == nil) != test.ok {
+			t.Errorf("%s returned %v", name, err)
+		}
+	}
 }

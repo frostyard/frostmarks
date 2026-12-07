@@ -33,6 +33,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.bind.outputs.sha }}
     steps:
       - name: Check the dispatch and the tag's form
         id: check
@@ -49,6 +50,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Refuse a branch name, a foreign commit or an existing release
+        id: bind
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -57,6 +59,7 @@ jobs:
           test -z "$(git ls-remote --heads origin "$TAG")" || { echo "${TAG} is also a branch"; exit 1; }
           bound="$(git rev-parse "refs/tags/${TAG}^{commit}")"
           test "$(git rev-parse HEAD)" = "$bound" || { echo "HEAD is not ${TAG}'s commit"; exit 1; }
+          printf 'sha=%s\n' "$bound" >> "$GITHUB_OUTPUT"
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$bound" origin/main || { echo "${TAG} is not an ancestor of origin/main"; exit 1; }
           code="$(curl -sS -o /dev/null -w '%{http_code}' \
@@ -173,3 +176,4 @@ jobs:
     uses: ./.github/workflows/release-pipeline.yml
     with:
       tag: ${{ inputs.tag }}
+      source-sha: ${{ needs.build.outputs.sha }}

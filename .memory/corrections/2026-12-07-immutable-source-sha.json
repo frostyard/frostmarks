@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release-pipeline.yml package and release",
+  "correction": "A reusable release must build an immutable commit: the caller passes source-sha (the tag push's github.sha, or the finish build's verified HEAD), package checks out exactly that SHA, and package and the release job both require the remote peeled refs/tags/<tag> to equal it",
+  "evidence": "d1207-1 cross-review round 2, B1; TestFinishRunsOnlyOnMainWithATag and TestSignedVersionReachesTheSharedPipeline with fake git",
+  "promoted_to": ".github/workflows/release-pipeline.yml"
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,13 +62,8 @@ func checkCase(t *testing.T, signed map[string]string) error {
 }
 
 func signedPlus(extra map[string]string) map[string]string {
-	out := map[string]string{}
-	for name, body := range rebuild {
-		out[name] = body
-	}
-	for name, body := range extra {
-		out[name] = body
-	}
+	out := maps.Clone(rebuild)
+	maps.Copy(out, extra)
 	return out
 }
 

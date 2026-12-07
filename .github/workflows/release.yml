@@ -253,3 +253,4 @@ jobs:
     uses: ./.github/workflows/release-pipeline.yml
     with:
       tag: ${{ github.ref_name }}
+      source-sha: ${{ github.sha }}

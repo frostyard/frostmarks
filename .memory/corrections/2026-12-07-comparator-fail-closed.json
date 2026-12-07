@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release-pipeline.yml check",
+  "correction": "The comparison step must fail closed: no if on any check, package or release step, and a fixture proves a failing sha256sum or go fails the step, so a masked || echo or if-not wrapper cannot pass",
+  "evidence": "d1207-1 cross-review round 2, B3; TestSignedVersionReachesTheSharedPipeline",
+  "promoted_to": ".github/workflows/release-pipeline.yml"
+}
