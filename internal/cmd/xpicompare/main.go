@@ -14,8 +14,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -47,15 +49,16 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	finalLFDropped := false
-	for name, want := range rebuilt {
+	noted := ""
+	for _, name := range slices.Sorted(maps.Keys(rebuilt)) {
+		want := rebuilt[name]
 		got, ok := signed[name]
 		switch {
 		case !ok:
 			return fmt.Errorf("%q is missing from the signed archive", name)
 		case bytes.Equal(got, want):
 		case name == rootManifest && droppedFinalLF(got, want):
-			finalLFDropped = true
+			noted = ", " + rootManifest + " matched without its final line feed"
 		default:
 			return fmt.Errorf("%q differs from the rebuild", name)
 		}
@@ -65,11 +68,7 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 			return fmt.Errorf("%q is in the signed archive and not in the rebuild", name)
 		}
 	}
-	if finalLFDropped {
-		fmt.Fprintf(stdout, "xpicompare: %d entries match, %s ignored, %s matched without its final line feed\n", len(signed), signatureDir, rootManifest)
-		return nil
-	}
-	fmt.Fprintf(stdout, "xpicompare: %d entries match, %s ignored\n", len(signed), signatureDir)
+	fmt.Fprintf(stdout, "xpicompare: %d entries match, %s ignored%s\n", len(signed), signatureDir, noted)
 	return nil
 }
 
@@ -77,13 +76,7 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 // removed and that byte is a line feed (0x0A). Mozilla's signing drops that 1
 // byte of the root manifest.json; nothing else may differ.
 func droppedFinalLF(got, want []byte) bool {
-	if len(want) != len(got)+1 {
-		return false
-	}
-	if want[len(want)-1] != '\n' {
-		return false
-	}
-	return bytes.Equal(got, want[:len(want)-1])
+	return len(want) == len(got)+1 && want[len(want)-1] == '\n' && bytes.Equal(got, want[:len(want)-1])
 }
 
 func signedEntries(path string) (map[string][]byte, error) {

@@ -1,7 +1,7 @@
 {
   "date": "2026-12-07",
   "scope": "internal/cmd/xpicompare tests, plan 0002 P3-S2b entry checks",
-  "correction": "A test of the accepted manifest exception must also run an otherwise accepted archive that lacks a rebuild entry and one that carries an extra entry, so that an early return or a skipped entry pass cannot hide inside the accepted case.",
-  "evidence": "frostyard/frostmarks branch fix/d1207-4-manifest-final-lf, owner review round 2 blocker B2; an early return from the exception, a skipped extra-entry pass and a skipped missing-entry check each pass the round 1 tests and fail this one",
+  "correction": "A test of the accepted manifest exception must also run an otherwise accepted archive that lacks a rebuild entry and one that carries an extra entry. The missing path sorts after the root manifest, so a comparison that skips it once the exception is noted fails in every run instead of sometimes.",
+  "evidence": "frostyard/frostmarks branch fix/d1207-4-manifest-final-lf, cross-review round 1 blocker B2, made deterministic in cross-review round 3; the conditional skip of a missing entry fails 20 of 20 runs, and an early return from the exception and a skipped extra-entry pass also fail",
   "promoted_to": ""
 }
