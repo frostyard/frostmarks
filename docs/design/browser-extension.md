@@ -2,6 +2,7 @@
 
 Living document. Rationale:
 [ADR-0010](../adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md),
+[ADR-0011](../adr/0011-finish-a-release-after-mozillas-review.md),
 [lodge ADR-0026](https://github.com/frostyard/lodge/blob/main/docs/adr/0026-admit-browser-extension-origins-on-the-oauth-and-gateway-routes.md).
 Contracts: lodge's
 [oauth.md](https://github.com/frostyard/lodge/blob/main/docs/specs/oauth.md) and
@@ -195,8 +196,24 @@ tab or a restarted worker resumes at the first step not done.
   Chromium build. The job then installs the signed `.xpi` in a normal headless
   Mozilla Firefox ESR profile, with signatures required, and goes on only if
   Firefox enables it; the ESR archive is pinned by its SHA-256, because the
-  runner's own sources hold none. If signing or that check fails or times out,
-  the release fails before it builds the `.deb`, and it publishes nothing.
+  runner's own sources hold none. If signing is refused or fails, or that check
+  fails, the release fails before it builds the `.deb`, and it publishes
+  nothing.
+- **Mozilla may take a day to sign** ([ADR-0011](../adr/0011-finish-a-release-after-mozillas-review.md)).
+  The signing step waits 15 minutes for approval. If the version still awaits
+  it, the run ends pending: the install check, the package and the release do
+  not run, nothing is published, and the run's summary names the add-on and the
+  version. `release-finish.yml`, run by hand on `main` with the tag as its
+  input, finishes that release once Mozilla has signed the version. Its build
+  job holds no secret and refuses a tag that is not a `vX.Y.Z` tag, whose
+  commit is not an ancestor of `origin/main`, or that already has a release. Its fetch job holds the key, checks out no
+  code, submits nothing, and downloads the signed file of the version that has
+  the tag's number, with the add-on owner's token, from Mozilla's own host only.
+  The entries of that file, except `META-INF/`, must be the rebuilt Firefox
+  build's entries, byte for byte. The install check, the package and the
+  release then run as in `release.yml`, from 1 shared definition that receives
+  no secret. A run ends pending only on an observed awaiting-review version, and
+  the 2 workflows run 1 at a time for a tag.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
   (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to
@@ -243,6 +260,7 @@ tab or a restarted worker resumes at the first step not done.
 
 - Rationale:
   [ADR-0010](../adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md),
+  [ADR-0011](../adr/0011-finish-a-release-after-mozillas-review.md),
   [lodge ADR-0026](https://github.com/frostyard/lodge/blob/main/docs/adr/0026-admit-browser-extension-origins-on-the-oauth-and-gateway-routes.md)
 - Contracts: [specs/api.md](../specs/api.md),
   [specs/lodge-app.md](../specs/lodge-app.md)

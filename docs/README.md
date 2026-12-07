@@ -23,6 +23,7 @@ Docs are split by the question they answer:
 - [0008 — Build the web UI with React and lodge-ui](adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)
 - [0009 — Serve the Connect route with hearth's connectserver](adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
 - [0010 — Save from a browser extension that signs in through lodge](adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md)
+- [0011 — Finish a release after Mozilla's review](adr/0011-finish-a-release-after-mozillas-review.md)
 
 ### Org-wide decisions
 
