@@ -8,10 +8,18 @@ import (
 	"testing"
 )
 
-func writeBuild(t *testing.T, dir string, files map[string]string) {
+// rebuild is the build the signed archives are compared with.
+var rebuild = map[string]string{
+	"manifest.json":  "{\"version\":\"0.3.0\"}\n",
+	"background.js":  "console.log(1);\n",
+	"popup/popup.js": "console.log(2);\n",
+}
+
+func check(t *testing.T, pairs [][2]string) error {
 	t.Helper()
-	for name, body := range files {
-		path := filepath.Join(dir, filepath.FromSlash(name))
+	dir := t.TempDir()
+	for name, body := range rebuild {
+		path := filepath.Join(dir, "build", filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -19,10 +27,7 @@ func writeBuild(t *testing.T, dir string, files map[string]string) {
 			t.Fatal(err)
 		}
 	}
-}
-
-func writeEntries(t *testing.T, path string, pairs [][2]string) {
-	t.Helper()
+	path := filepath.Join(dir, "signed.xpi")
 	handle, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +48,16 @@ func writeEntries(t *testing.T, path string, pairs [][2]string) {
 	if err := handle.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return run(path, filepath.Join(dir, "build"), &strings.Builder{})
+}
+
+func checkCase(t *testing.T, signed map[string]string) error {
+	t.Helper()
+	pairs := make([][2]string, 0, len(signed))
+	for name, body := range signed {
+		pairs = append(pairs, [2]string{name, body})
+	}
+	return check(t, pairs)
 }
 
 func signedPlus(extra map[string]string) map[string]string {
@@ -56,30 +71,6 @@ func signedPlus(extra map[string]string) map[string]string {
 	return out
 }
 
-var rebuild = map[string]string{
-	"manifest.json":  "{\"version\":\"0.3.0\"}\n",
-	"background.js":  "console.log(1);\n",
-	"popup/popup.js": "console.log(2);\n",
-}
-
-func check(t *testing.T, pairs [][2]string) error {
-	t.Helper()
-	dir := t.TempDir()
-	writeBuild(t, filepath.Join(dir, "build"), rebuild)
-	path := filepath.Join(dir, "signed.xpi")
-	writeEntries(t, path, pairs)
-	return run(path, filepath.Join(dir, "build"), &strings.Builder{})
-}
-
-func checkCase(t *testing.T, signed map[string]string) error {
-	t.Helper()
-	pairs := make([][2]string, 0, len(signed))
-	for name, body := range signed {
-		pairs = append(pairs, [2]string{name, body})
-	}
-	return check(t, pairs)
-}
-
 // TestXPICompareIgnoresOnlyMetaInf checks that the signature's own entries
 // differ without a failure, and that only the META-INF/ prefix is ignored.
 func TestXPICompareIgnoresOnlyMetaInf(t *testing.T) {
@@ -87,7 +78,7 @@ func TestXPICompareIgnoresOnlyMetaInf(t *testing.T) {
 		t.Fatalf("the signature's entries are refused: %v", err)
 	}
 	if err := checkCase(t, signedPlus(map[string]string{"meta-inf/manifest.mf": "not the signature's directory\n"})); err == nil {
-		t.Fatal("an entry outside META-INF/ that the rebuild lacks passes, and it must be refused")
+		t.Fatal("an entry outside META-INF/ that the rebuild lacks passes")
 	}
 }
 
@@ -96,17 +87,20 @@ func TestXPICompareRefusesAChangedEntry(t *testing.T) {
 	signed := signedPlus(nil)
 	signed["background.js"] = "console.log(2);\n"
 	if err := checkCase(t, signed); err == nil {
-		t.Fatal("a changed entry passes, and it must be refused")
+		t.Fatal("a changed entry passes")
 	}
 }
 
 // TestXPICompareRefusesAnExtraEntry checks a signed entry the rebuild lacks.
 func TestXPICompareRefusesAnExtraEntry(t *testing.T) {
 	if err := checkCase(t, signedPlus(map[string]string{"extra.js": "not in the rebuild\n"})); err == nil {
-		t.Fatal("an extra entry passes, and it must be refused")
+		t.Fatal("an extra entry passes")
+	}
+	if err := checkCase(t, signedPlus(map[string]string{"META-INFX/x": "not the signature's directory\n"})); err == nil {
+		t.Fatal("a META-INF prefix without the slash passes")
 	}
 	if err := checkCase(t, signedPlus(map[string]string{"popup/": ""})); err == nil {
-		t.Fatal("a directory entry outside META-INF/ passes, and it must be refused")
+		t.Fatal("a directory entry outside META-INF/ passes")
 	}
 	pairs := [][2]string{
 		{"manifest.json", rebuild["manifest.json"]},
@@ -115,7 +109,7 @@ func TestXPICompareRefusesAnExtraEntry(t *testing.T) {
 		{"popup/popup.js", rebuild["popup/popup.js"]},
 	}
 	if err := check(t, pairs); err == nil {
-		t.Fatal("a duplicate entry passes, and it must be refused")
+		t.Fatal("a duplicate entry passes")
 	}
 }
 
@@ -125,6 +119,6 @@ func TestXPICompareRefusesAMissingEntry(t *testing.T) {
 	signed := signedPlus(nil)
 	delete(signed, "popup/popup.js")
 	if err := checkCase(t, signed); err == nil {
-		t.Fatal("a missing entry passes, and it must be refused")
+		t.Fatal("a missing entry passes")
 	}
 }

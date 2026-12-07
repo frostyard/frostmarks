@@ -141,6 +141,43 @@ func decodeSegment(t *testing.T, segment string) []byte {
 	return raw
 }
 
+func TestOnlyAllowlistedJobsReadTheAMOSecrets(t *testing.T) {
+	var readers []string
+	for name := range workflows(t) {
+		for jobName, job := range jobs(t, name) {
+			where := name + "/" + jobName
+			if uses := get(job, "uses"); uses != nil && strings.Contains(uses.Value, "release-pipeline") && get(job, "secrets") != nil {
+				t.Errorf("%s passes secrets to the pipeline", where)
+			}
+			if !readsAMOSecret(job) {
+				continue
+			}
+			readers = append(readers, where)
+			steps := 0
+			for _, step := range get(job, "steps").Content {
+				if readsAMOSecret(step) {
+					steps++
+				}
+			}
+			if got := checkoutSteps(job); len(got) > 0 {
+				t.Errorf("%s reads a secret and checks out code: %v", where, got)
+			}
+			if get(job, "timeout-minutes") == nil || steps != 1 {
+				t.Errorf("%s has no timeout or %d secret steps, want 1", where, steps)
+			}
+		}
+	}
+	slices.Sort(readers)
+	if want := []string{"amo-validate.yml/validate", "release-finish.yml/fetch", "release.yml/sign"}; !slices.Equal(readers, want) {
+		t.Errorf("the readers are %v, want %v", readers, want)
+	}
+	mustLack(t, runScripts(jobs(t, "release-finish.yml")["fetch"]), "web-ext", "unzip", "tar ", "node ", "npm ", "pnpm ", "make ", "go run", "cd dist")
+	call := get(get(workflows(t)["release-pipeline.yml"], "on"), "workflow_call")
+	if call == nil || get(call, "secrets") != nil {
+		t.Error("the shared pipeline is not a secretless reusable workflow")
+	}
+}
+
 // TestAMORequestsCarryAFreshJWT checks the validation's requests: each 1 is
 // authorized by an HS256 JWT with the issuer, a unique jti, iat and a short exp,
 // minted for that request, and no request uses Basic auth.
@@ -664,8 +701,11 @@ func TestReleaseSigningPrecedesPackaging(t *testing.T) {
 	if !scriptHolds(runScripts(sign), "timeout") || !scriptHolds(runScripts(sign), "web-ext sign") {
 		t.Error("the signing job runs no timed web-ext sign")
 	}
-	if !scriptHolds(runScripts(sign), "timeout --signal=TERM 960") || !scriptHolds(runScripts(sign), "--timeout 900000") {
+	if !scriptHolds(runScripts(sign), "timeout --signal=TERM 1320") || !scriptHolds(runScripts(sign), "--timeout 300000") || !scriptHolds(runScripts(sign), "--approval-timeout 900000") {
 		t.Error("the signing job does not give Mozilla the full 15 minutes")
+	}
+	if got := get(sign, "timeout-minutes"); got == nil || got.Value != "30" {
+		t.Error("the signing job has no 30-minute floor")
 	}
 	if got := get(pipeline, "uses"); got == nil || got.Value != "./.github/workflows/release-pipeline.yml" {
 		t.Fatalf("release.yml's pipeline job uses %v, want the shared release pipeline", got)
@@ -684,9 +724,9 @@ func TestReleaseSigningPrecedesPackaging(t *testing.T) {
 	if names := needsOf(t, rel); !slices.Equal(names, []string{"package"}) {
 		t.Errorf("the release job needs %v, want package", names)
 	}
-	if !scriptHolds(runScripts(check), "xpicompare") {
-		t.Error("the install check does not compare the signed archive with the rebuild")
-	}
+	compare := runOf(t, stepByName(t, check, "Compare the signed archive with the rebuild"))
+	mustHold(t, compare, "set -eu", "sha256sum -c dist/frostmarks-firefox.xpi.sha256", "go run ./internal/cmd/xpicompare")
+	mustLack(t, []string{compare}, "|| true", "|| :")
 	if !scriptHolds(runScripts(pkg), "make deb") {
 		t.Error("the package job runs no make deb")
 	}

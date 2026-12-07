@@ -132,7 +132,7 @@ jobs:
     name: Sign the Firefox build (unlisted)
     needs: [build, signer]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       actions: read
     outputs:
@@ -181,8 +181,8 @@ jobs:
           version="${TAG#v}"
           mkdir -p dist
           status=0
-          timeout --signal=TERM 960 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
-            --channel unlisted --no-input --timeout 900000 \
+          timeout --signal=TERM 1320 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
+            --channel unlisted --no-input --timeout 300000 --approval-timeout 900000 \
             --source-dir firefox --artifacts-dir dist \
             --upload-source-code source/frostmarks-extension-source.tar.gz || status=$?
           if [ "$status" -eq 0 ]; then

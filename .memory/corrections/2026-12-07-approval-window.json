@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release.yml sign",
+  "correction": "web-ext's validation timeout also bound approval: declare --timeout 300000 for validation and --approval-timeout 900000 for the 15-minute approval, inside a 1320-second wall clock and a 30-minute job",
+  "evidence": "d1207-1 cross-review round 1, B5; TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion asserts the exact argv and bounds",
+  "promoted_to": ".github/workflows/release.yml"
+}

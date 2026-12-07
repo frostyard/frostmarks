@@ -40,46 +40,26 @@ func mustLack(t *testing.T, texts []string, banned ...string) {
 	}
 }
 
-func TestOnlyAllowlistedJobsReadTheAMOSecrets(t *testing.T) {
-	var readers []string
-	for name := range workflows(t) {
-		for jobName, job := range jobs(t, name) {
-			where := name + "/" + jobName
-			if uses := get(job, "uses"); uses != nil && strings.Contains(uses.Value, "release-pipeline") && get(job, "secrets") != nil {
-				t.Errorf("%s passes secrets to the pipeline", where)
-			}
-			if !readsAMOSecret(job) {
-				continue
-			}
-			readers = append(readers, where)
-			steps := 0
-			for _, step := range get(job, "steps").Content {
-				if readsAMOSecret(step) {
-					steps++
-				}
-			}
-			if got := checkoutSteps(job); len(got) > 0 {
-				t.Errorf("%s reads an AMO secret and checks out code: %v", where, got)
-			}
-			if get(job, "timeout-minutes") == nil || steps != 1 {
-				t.Errorf("%s has no timeout or %d secret-bearing steps, want 1", where, steps)
-			}
+// fakeBins writes a fake git and curl for the tag, ancestry and release steps.
+func fakeBins(t *testing.T, dir string) string {
+	t.Helper()
+	bins := filepath.Join(dir, "bins")
+	if err := os.MkdirAll(bins, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := "#!/bin/sh\ncase \"$1 $2\" in\n  \"ls-remote --heads\") [ \"${FAKE_BRANCH}\" = 1 ] && echo refs/heads/v0.3.0; exit 0 ;;\n  \"rev-parse HEAD\") echo \"$FAKE_HEAD\"; exit 0 ;;\nesac\ncase \"$1\" in\n  rev-parse) case \"$2\" in *'^{commit}') echo \"$FAKE_TAG_COMMIT\" ;; *) echo \"$FAKE_HEAD\" ;; esac ;;\n  merge-base) exit \"${FAKE_ANCESTOR:-0}\" ;;\nesac\nexit 0\n"
+	for name, body := range map[string]string{"git": git, "curl": "#!/bin/sh\nprintf '%s' \"$FAKE_CODE\"\n"} {
+		if err := os.WriteFile(filepath.Join(bins, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	slices.Sort(readers)
-	if want := []string{"amo-validate.yml/validate", "release-finish.yml/fetch", "release.yml/sign"}; !slices.Equal(readers, want) {
-		t.Errorf("the AMO secrets' readers are %v, want %v", readers, want)
-	}
-	mustLack(t, runScripts(jobs(t, "release-finish.yml")["fetch"]), "web-ext", "unzip", "tar ", "node ", "npm ", "pnpm ", "make ", "go run", "cd dist")
-	call := get(get(workflows(t)["release-pipeline.yml"], "on"), "workflow_call")
-	if call == nil || get(call, "secrets") != nil {
-		t.Error("the shared release pipeline is not a secretless reusable workflow")
-	}
+	return bins
 }
+
 func TestPendingSigningPublishesNothing(t *testing.T) {
 	sign := jobs(t, "release.yml")["sign"]
 	if got := get(get(sign, "outputs"), "state"); got == nil || got.Value != "${{ steps.sign.outputs.state }}" {
-		t.Fatal("the signing job publishes no state from the sign step")
+		t.Fatal("the signing job publishes no state")
 	}
 	step := stepByName(t, sign, "Sign")
 	if got := get(step, "id"); got == nil || got.Value != "sign" {
@@ -90,12 +70,12 @@ func TestPendingSigningPublishesNothing(t *testing.T) {
 		t.Error("the signed file is uploaded without state signed")
 	}
 	if got := get(jobs(t, "release.yml")["pipeline"], "if"); got == nil || got.Value != "needs.sign.outputs.state == 'signed'" {
-		t.Error("the shared pipeline runs without state signed, so a pending signing can publish")
+		t.Error("a pending signing can publish")
 	}
 }
+
 func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
-	root := workflows(t)["release-finish.yml"]
-	dispatch := get(get(root, "on"), "workflow_dispatch")
+	dispatch := get(get(workflows(t)["release-finish.yml"], "on"), "workflow_dispatch")
 	if dispatch == nil {
 		t.Fatal("release-finish.yml has no workflow_dispatch")
 	}
@@ -109,24 +89,47 @@ func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
 	}
 	build := jobs(t, "release-finish.yml")["build"]
 	mustHold(t, runOf(t, stepByName(t, build, "Check the dispatch and the tag's form")), "refs/heads/main", `^v[0-9]+\.[0-9]+\.[0-9]+$`, `"${TAG#v}"`)
-	mustHold(t, runOf(t, stepByName(t, build, "Refuse a tag that is not on origin/main or already has a release")), "git merge-base --is-ancestor", "origin/main", "releases/tags", "404", "exit 1")
+	mustHold(t, runOf(t, stepByName(t, build, "Refuse a branch name, a foreign commit or an existing release")), `git ls-remote --heads origin "$TAG"`, `refs/tags/${TAG}^{commit}`, `merge-base --is-ancestor "$bound" origin/main`, "404) : ;;", "200) echo")
 	var ref string
 	for _, step := range get(build, "steps").Content {
 		if with := get(step, "with"); with != nil && get(with, "ref") != nil {
 			ref = get(with, "ref").Value
 		}
 	}
-	if ref != "${{ inputs.tag }}" {
-		t.Errorf("the build job checks out %q, want the tag input", ref)
+	if ref != "refs/tags/${{ inputs.tag }}" {
+		t.Errorf("the build job checks out %q, want the qualified tag", ref)
 	}
-	fetch := jobs(t, "release-finish.yml")["fetch"]
-	if got := get(get(stepByName(t, fetch, "Fetch the signed version"), "env"), "VERSION"); got == nil || got.Value != "${{ needs.build.outputs.version }}" {
-		t.Errorf("the fetch job does not read the tag's version from the build job: %v", got)
+	refuse := "Refuse a branch name, a foreign commit or an existing release"
+	cases := []struct {
+		name string
+		step string
+		env  map[string]string
+		ok   bool
+	}{
+		{"a valid tag on main", "Check the dispatch and the tag's form", map[string]string{"GITHUB_REF": "refs/heads/main", "TAG": "v0.3.0"}, true},
+		{"a short tag", "Check the dispatch and the tag's form", map[string]string{"GITHUB_REF": "refs/heads/main", "TAG": "v0.3"}, false},
+		{"a branch ref", "Check the dispatch and the tag's form", map[string]string{"GITHUB_REF": "refs/heads/v0.3.0", "TAG": "v0.3.0"}, false},
+		{"the tag's commit", refuse, map[string]string{"TAG": "v0.3.0", "FAKE_HEAD": "aa", "FAKE_TAG_COMMIT": "aa", "FAKE_CODE": "404"}, true},
+		{"a same-named branch", refuse, map[string]string{"TAG": "v0.3.0", "FAKE_BRANCH": "1", "FAKE_HEAD": "aa", "FAKE_TAG_COMMIT": "aa", "FAKE_CODE": "404"}, false},
+		{"a foreign HEAD", refuse, map[string]string{"TAG": "v0.3.0", "FAKE_HEAD": "bb", "FAKE_TAG_COMMIT": "aa", "FAKE_CODE": "404"}, false},
+		{"a commit off main", refuse, map[string]string{"TAG": "v0.3.0", "FAKE_HEAD": "aa", "FAKE_TAG_COMMIT": "aa", "FAKE_ANCESTOR": "1", "FAKE_CODE": "404"}, false},
+		{"an existing release", refuse, map[string]string{"TAG": "v0.3.0", "FAKE_HEAD": "aa", "FAKE_TAG_COMMIT": "aa", "FAKE_CODE": "200"}, false},
 	}
-	if got := get(get(jobs(t, "release-finish.yml")["pipeline"], "with"), "tag"); got == nil || got.Value != "${{ inputs.tag }}" {
-		t.Error("the shared pipeline does not receive the tag")
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.env["PATH"] = fakeBins(t, f.dir) + ":" + os.Getenv("PATH")
+			f.env["GH_TOKEN"], f.env["GITHUB_REPOSITORY"] = "t", "o/r"
+			for name, value := range test.env {
+				f.env[name] = value
+			}
+			if _, err := f.run(runOf(t, stepByName(t, build, test.step))); (err == nil) != test.ok {
+				t.Errorf("%s returned %v, want ok=%v", test.name, err, test.ok)
+			}
+		})
 	}
 }
+
 func TestFinishSubmitsNothing(t *testing.T) {
 	var scripts []string
 	for _, job := range jobs(t, "release-finish.yml") {
@@ -135,6 +138,7 @@ func TestFinishSubmitsNothing(t *testing.T) {
 	mustLack(t, scripts, "web-ext", "addons/upload", "-X POST", "--request POST", " -F ", "curl -F")
 	mustHold(t, runOf(t, stepByName(t, jobs(t, "release-finish.yml")["fetch"], "Fetch the signed version")), "versions/${VERSION}/", "sha256sum", `"$actual" = "$digest"`)
 }
+
 func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 	for name, want := range map[string]string{
 		"release.yml":        "release-${{ github.ref_name }}",
@@ -142,7 +146,7 @@ func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 	} {
 		concurrency := get(workflows(t)[name], "concurrency")
 		if got := get(concurrency, "group"); got == nil || got.Value != want {
-			t.Errorf("%s's concurrency group is %v, want %q", name, got, want)
+			t.Errorf("%s's group is %v, want %q", name, got, want)
 		}
 		if got := get(concurrency, "cancel-in-progress"); got == nil || got.Value != "false" {
 			t.Errorf("%s cancels a run in progress", name)
@@ -152,6 +156,14 @@ func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 	mustHold(t, runOf(t, stepByName(t, release, "Refuse a tag that already has a release")), "releases/tags", "404", "200", "exit 1")
 	if !scriptHolds(runScripts(release), "--verify-tag") {
 		t.Error("the release job creates a release for a tag that is not there")
+	}
+	for code, ok := range map[string]bool{"404": true, "200": false, "500": false} {
+		f := newFixture(t)
+		f.env["PATH"] = fakeBins(t, f.dir) + ":" + os.Getenv("PATH")
+		f.env["FAKE_CODE"], f.env["TAG"], f.env["GH_TOKEN"], f.env["GITHUB_REPOSITORY"] = code, "v0.3.0", "t", "o/r"
+		if _, err := f.run(runOf(t, stepByName(t, release, "Refuse a tag that already has a release"))); (err == nil) != ok {
+			t.Errorf("the release refusal with %s returned %v", code, err)
+		}
 	}
 }
 
@@ -249,64 +261,129 @@ func digestOf(body []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func runSign(t *testing.T, webExt, apiURL string, handler http.HandlerFunc) (f *fixture, out string, err error) {
+// fakeAPI is the fake AMO detail and file host.
+type fakeAPI struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	auth   map[string]string
+	ca     string
+}
+
+func newAPI(t *testing.T, detail func(*http.Request) (int, string), file http.HandlerFunc) *fakeAPI {
+	t.Helper()
+	api := &fakeAPI{auth: map[string]string{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v5/addons/addon/frostmarks@frostyard.invalid/versions/0.3.0/", func(w http.ResponseWriter, r *http.Request) {
+		api.mu.Lock()
+		api.auth["detail"] = r.Header.Get("Authorization")
+		api.mu.Unlock()
+		if detail == nil {
+			http.NotFound(w, r)
+			return
+		}
+		code, body := detail(r)
+		w.WriteHeader(code)
+		fmt.Fprint(w, body)
+	})
+	mux.HandleFunc("/file.xpi", func(w http.ResponseWriter, r *http.Request) {
+		api.mu.Lock()
+		api.auth["file"] = r.Header.Get("Authorization")
+		api.mu.Unlock()
+		if file == nil {
+			http.NotFound(w, r)
+			return
+		}
+		file(w, r)
+	})
+	api.server = httptest.NewTLSServer(mux)
+	t.Cleanup(api.server.Close)
+	return api
+}
+
+// trust adds another server's certificate to curl's bundle, so only the
+// origin guard, not TLS, refuses that server.
+func (api *fakeAPI) trust(t *testing.T, other *httptest.Server) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	var body []byte
+	for _, server := range []*httptest.Server{api.server, other} {
+		block := &pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}
+		body = append(body, pem.EncodeToMemory(block)...)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api.ca = path
+}
+
+// run runs 1 workflow step against the fake API, and returns its fixture.
+func (api *fakeAPI) run(t *testing.T, workflow, job, step, webExt string, env map[string]string) (f *fixture, out string, err error) {
 	t.Helper()
 	f = newFixture(t)
-	f.write("firefox/manifest.json", "{}\n")
-	f.write("source/frostmarks-extension-source.tar.gz", "source\n")
-	f.write("runner/tools/node_modules/web-ext/bin/web-ext.js", "// stub\n")
-	if handler != nil {
-		server := httptest.NewServer(handler)
-		t.Cleanup(server.Close)
-		apiURL = server.URL + "/api/v5"
+	ca := api.ca
+	if ca == "" {
+		ca = filepath.Join(f.runner, "ca.pem")
+		block := &pem.Block{Type: "CERTIFICATE", Bytes: api.server.Certificate().Raw}
+		if err := os.WriteFile(ca, pem.EncodeToMemory(block), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.env["PATH"] = fakeWebExt(t, f.dir) + ":" + os.Getenv("PATH")
-	f.env["FAKE_WEB_EXT"] = webExt
-	f.env["FAKE_ARGS_FILE"] = filepath.Join(f.dir, "args")
-	f.env["WEB_EXT_API_KEY"] = "issuer"
-	f.env["WEB_EXT_API_SECRET"] = "secret"
-	f.env["EXTENSION_ID"] = "frostmarks@frostyard.invalid"
-	f.env["TAG"] = "v0.3.0"
-	f.env["API"] = apiURL
-	out, err = f.run(runOf(t, stepByName(t, jobs(t, "release.yml")["sign"], "Sign")))
+	f.env["PATH"] = os.Getenv("PATH")
+	if webExt != "" {
+		f.write("firefox/manifest.json", "{}\n")
+		f.write("source/frostmarks-extension-source.tar.gz", "source\n")
+		f.write("runner/tools/node_modules/web-ext/bin/web-ext.js", "// stub\n")
+		f.env["PATH"] = fakeWebExt(t, f.dir) + ":" + os.Getenv("PATH")
+		f.env["FAKE_WEB_EXT"], f.env["FAKE_ARGS_FILE"] = webExt, filepath.Join(f.dir, "args")
+	}
+	f.env["API"], f.env["CURL_CA_BUNDLE"] = api.server.URL+"/api/v5", ca
+	f.env["EXTENSION_ID"], f.env["VERSION"], f.env["TAG"] = "frostmarks@frostyard.invalid", "0.3.0", "v0.3.0"
+	f.env["AMO_JWT_ISSUER"], f.env["AMO_JWT_SECRET"] = "issuer", "secret"
+	f.env["WEB_EXT_API_KEY"], f.env["WEB_EXT_API_SECRET"] = "issuer", "secret"
+	for name, value := range env {
+		f.env[name] = value
+	}
+	out, err = f.run(runOf(t, stepByName(t, jobs(t, workflow)[job], step)))
 	return f, out, err
 }
 
 func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
-	mustHold(t, runOf(t, stepByName(t, jobs(t, "release.yml")["sign"], "Sign")), "timeout --signal=TERM 960", "--timeout 900000", "--max-time 60")
-	answer := func(channel, version, status string) http.HandlerFunc {
-		body := versionDetail(channel, version, status, digestOf([]byte("xpi")), "https://addons.mozilla.org/firefox/downloads/file/1/f.xpi")
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !strings.HasPrefix(r.Header.Get("Authorization"), "JWT ") {
-				http.Error(w, "the request carries no JWT", http.StatusUnauthorized)
-				return
-			}
-			fmt.Fprint(w, body)
+	mustHold(t, runOf(t, stepByName(t, jobs(t, "release.yml")["sign"], "Sign")), "timeout --signal=TERM 1320", "--timeout 300000", "--approval-timeout 900000", "--max-time 60")
+	answer := func(channel, version, status string) func(*http.Request) (int, string) {
+		return func(*http.Request) (int, string) {
+			return 200, versionDetail(channel, version, status, digestOf([]byte("xpi")), "https://addons.mozilla.org/firefox/downloads/file/1/f.xpi")
 		}
 	}
-	fail := func(code int) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", code) }
+	status := func(code int) func(*http.Request) (int, string) {
+		return func(*http.Request) (int, string) { return code, "no" }
 	}
 	cases := []struct {
-		name, webExt, api string
-		body              http.HandlerFunc
-		ok                bool
-		state             string
+		name   string
+		webExt string
+		body   func(*http.Request) (int, string)
+		ok     bool
+		state  string
 	}{
 		{name: "awaiting review", webExt: "failed", body: answer("unlisted", "0.3.0", "unreviewed"), ok: true, state: "pending"},
 		{name: "signed", webExt: "signed", ok: true, state: "signed"},
 		{name: "rejected", webExt: "failed", body: answer("unlisted", "0.3.0", "rejected")},
 		{name: "an unknown status", webExt: "failed", body: answer("unlisted", "0.3.0", "disabled")},
-		{name: "a missing version", webExt: "failed", body: func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }},
-		{name: "401", webExt: "failed", body: fail(http.StatusUnauthorized)},
-		{name: "403", webExt: "failed", body: fail(http.StatusForbidden)},
+		{name: "a listed channel", webExt: "failed", body: answer("listed", "0.3.0", "unreviewed")},
+		{name: "another version", webExt: "failed", body: answer("unlisted", "0.3.1", "unreviewed")},
+		{name: "a missing version", webExt: "failed", body: status(404)},
+		{name: "401", webExt: "failed", body: status(401)},
+		{name: "403", webExt: "failed", body: status(403)},
 		{name: "signed at the detail boundary", webExt: "failed", body: answer("unlisted", "0.3.0", "public")},
-		{name: "malformed JSON", webExt: "failed", body: func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{") }},
-		{name: "a network error", webExt: "failed", api: "http://127.0.0.1:1/api/v5"},
+		{name: "malformed JSON", webExt: "failed", body: func(*http.Request) (int, string) { return 200, "{" }},
+		{name: "a network error", webExt: "failed"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			f, out, err := runSign(t, test.webExt, test.api, test.body)
+			api := newAPI(t, test.body, nil)
+			if test.body == nil {
+				api.server.Close()
+			}
+			f, out, err := api.run(t, "release.yml", "sign", "Sign", test.webExt, nil)
 			switch {
 			case test.ok && err != nil:
 				t.Fatalf("the step fails: %v\n%s", err, out)
@@ -316,6 +393,14 @@ func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
 			if !test.ok {
 				return
 			}
+			if test.webExt == "failed" {
+				api.mu.Lock()
+				detail := api.auth["detail"]
+				api.mu.Unlock()
+				if !strings.HasPrefix(detail, "JWT ") {
+					t.Error("the version request carries no JWT")
+				}
+			}
 			if got := f.read("output"); !strings.Contains(got, "state="+test.state) {
 				t.Errorf("the state is %q, want %q", got, test.state)
 			}
@@ -323,55 +408,10 @@ func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
 				mustHold(t, f.read("summary"), "frostmarks@frostyard.invalid", "0.3.0")
 			}
 			if test.state == "signed" {
-				mustHold(t, f.read("args"), "\nsign\n", "\n--channel\n", "\nunlisted\n", "\n--no-input\n", "\n--timeout\n", "\n900000\n", "\n--source-dir\n", "\nfirefox\n", "\n--artifacts-dir\n", "\ndist\n", "\n--upload-source-code\n")
+				mustHold(t, f.read("args"), "\nsign\n", "\n--channel\n", "\nunlisted\n", "\n--no-input\n", "\n--timeout\n", "\n300000\n", "\n--approval-timeout\n", "\n900000\n", "\n--source-dir\n", "\nfirefox\n", "\n--artifacts-dir\n", "\ndist\n", "\n--upload-source-code\n")
 			}
 		})
 	}
-}
-
-type fetchAPI struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	auth   map[string]string
-}
-
-func newFetchAPI(t *testing.T, detail func(r *http.Request) string, file http.HandlerFunc) *fetchAPI {
-	t.Helper()
-	api := &fetchAPI{auth: map[string]string{}}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v5/addons/addon/frostmarks@frostyard.invalid/versions/0.3.0/", func(w http.ResponseWriter, r *http.Request) {
-		api.mu.Lock()
-		api.auth["detail"] = r.Header.Get("Authorization")
-		api.mu.Unlock()
-		fmt.Fprint(w, detail(r))
-	})
-	mux.HandleFunc("/file.xpi", func(w http.ResponseWriter, r *http.Request) {
-		api.mu.Lock()
-		api.auth["file"] = r.Header.Get("Authorization")
-		api.mu.Unlock()
-		file(w, r)
-	})
-	api.server = httptest.NewTLSServer(mux)
-	t.Cleanup(api.server.Close)
-	return api
-}
-
-func runFetch(t *testing.T, api *fetchAPI) (f *fixture, out string, err error) {
-	t.Helper()
-	f = newFixture(t)
-	path := filepath.Join(f.runner, "ca.pem")
-	block := &pem.Block{Type: "CERTIFICATE", Bytes: api.server.Certificate().Raw}
-	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.env["AMO_JWT_ISSUER"] = "issuer"
-	f.env["AMO_JWT_SECRET"] = "secret"
-	f.env["VERSION"] = "0.3.0"
-	f.env["EXTENSION_ID"] = "frostmarks@frostyard.invalid"
-	f.env["API"] = api.server.URL + "/api/v5"
-	f.env["CURL_CA_BUNDLE"] = path
-	out, err = f.run(runOf(t, stepByName(t, jobs(t, "release-finish.yml")["fetch"], "Fetch the signed version")))
-	return f, out, err
 }
 
 func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
@@ -379,51 +419,63 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 	good := digestOf(body)
 	serveFile := func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "JWT ") {
-			http.Error(w, "the file request carries no JWT", http.StatusForbidden)
+			http.Error(w, "no JWT", http.StatusForbidden)
 			return
 		}
 		_, _ = w.Write(body)
 	}
 	same := func(r *http.Request) string { return "https://" + r.Host + "/file.xpi" }
-	detail := func(channel, version, status, digest string) func(*http.Request) string {
-		return func(r *http.Request) string { return versionDetail(channel, version, status, digest, same(r)) }
+	detail := func(channel, version, status, digest string) func(*http.Request) (int, string) {
+		return func(r *http.Request) (int, string) {
+			return 200, versionDetail(channel, version, status, digest, same(r))
+		}
 	}
 	cases := []struct {
-		name   string
-		detail func(*http.Request) string
+		name string
+		body func(*http.Request) (int, string)
 	}{
-		{name: "a channel mismatch", detail: detail("listed", "0.3.0", "public", good)},
-		{name: "a version mismatch", detail: detail("unlisted", "0.3.1", "public", good)},
-		{name: "an unsigned file", detail: detail("unlisted", "0.3.0", "unreviewed", good)},
-		{name: "a digest mismatch", detail: detail("unlisted", "0.3.0", "public", digestOf([]byte("other")))},
-		{name: "a privileged-signed file", detail: func(r *http.Request) string {
-			return versionDetailWith("unlisted", "0.3.0", "public", good, same(r), true)
+		{"a channel mismatch", detail("listed", "0.3.0", "public", good)},
+		{"a version mismatch", detail("unlisted", "0.3.1", "public", good)},
+		{"an unsigned file", detail("unlisted", "0.3.0", "unreviewed", good)},
+		{"a digest mismatch", detail("unlisted", "0.3.0", "public", digestOf([]byte("other")))},
+		{"a privileged-signed file", func(r *http.Request) (int, string) {
+			return 200, versionDetailWith("unlisted", "0.3.0", "public", good, same(r), true)
 		}},
-		{name: "no signing evidence", detail: func(r *http.Request) string {
-			return versionDetailWith("unlisted", "0.3.0", "public", good, same(r), nil)
+		{"no signing evidence", func(r *http.Request) (int, string) {
+			return 200, versionDetailWith("unlisted", "0.3.0", "public", good, same(r), nil)
+		}},
+		{"an http URL", func(r *http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, "http://"+r.Host+"/file.xpi")
+		}},
+		{"a URL with userinfo", func(r *http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, "https://u:p@"+r.Host+"/file.xpi")
+		}},
+		{"another port", func(r *http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, "https://"+strings.Split(r.Host, ":")[0]+":8443/file.xpi")
 		}},
 	}
 	t.Run("a signed version", func(t *testing.T) {
-		api := newFetchAPI(t, detail("unlisted", "0.3.0", "public", good), serveFile)
-		f, out, err := runFetch(t, api)
+		api := newAPI(t, detail("unlisted", "0.3.0", "public", good), serveFile)
+		f, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil)
 		if err != nil {
 			t.Fatalf("the step fails: %v\n%s", err, out)
 		}
 		if got := f.read("workspace/dist/frostmarks-firefox.xpi"); got != string(body) {
-			t.Errorf("the downloaded file is %q, want %q", got, body)
+			t.Errorf("the downloaded file is %q", got)
 		}
 		if got := f.read("workspace/dist/frostmarks-firefox.xpi.sha256"); !strings.HasPrefix(got, good[7:]+"  dist/frostmarks-firefox.xpi") {
-			t.Errorf("the sidecar holds %q, want the signed file's relative path", got)
+			t.Errorf("the sidecar holds %q", got)
 		}
 		api.mu.Lock()
 		defer api.mu.Unlock()
 		if !strings.HasPrefix(api.auth["detail"], "JWT ") || !strings.HasPrefix(api.auth["file"], "JWT ") {
-			t.Errorf("the credential went to %q and the file host got %q", api.auth["detail"], api.auth["file"])
+			t.Errorf("the credential went to %q and %q", api.auth["detail"], api.auth["file"])
 		}
 	})
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			if _, out, err := runFetch(t, newFetchAPI(t, test.detail, serveFile)); err == nil {
+			api := newAPI(t, test.body, serveFile)
+			if _, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil); err == nil {
 				t.Fatalf("the step passes, and it must fail\n%s", out)
 			}
 		})
@@ -432,20 +484,40 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 		var second atomic.Int64
 		target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			second.Add(1)
-			http.NotFound(w, r)
+			_, _ = w.Write(body)
 		}))
 		defer target.Close()
-		api := newFetchAPI(t, detail("unlisted", "0.3.0", "public", good), func(w http.ResponseWriter, r *http.Request) {
+		api := newAPI(t, detail("unlisted", "0.3.0", "public", good), func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, target.URL+"/file.xpi", http.StatusFound)
 		})
-		if _, out, err := runFetch(t, api); err == nil {
-			t.Fatalf("a redirect to another origin passes\n%s", out)
+		api.trust(t, target)
+		if _, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil); err == nil {
+			t.Fatalf("a redirect passes\n%s", out)
 		}
-		if got := second.Load(); got != 0 {
-			t.Errorf("the other origin is contacted %d times", got)
+		if second.Load() != 0 {
+			t.Errorf("the other origin is contacted %d times", second.Load())
+		}
+	})
+	t.Run("a file on another TLS origin", func(t *testing.T) {
+		var second atomic.Int64
+		target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			second.Add(1)
+			_, _ = w.Write(body)
+		}))
+		defer target.Close()
+		api := newAPI(t, func(*http.Request) (int, string) {
+			return 200, versionDetail("unlisted", "0.3.0", "public", good, target.URL+"/file.xpi")
+		}, serveFile)
+		api.trust(t, target)
+		if _, out, err := api.run(t, "release-finish.yml", "fetch", "Fetch the signed version", "", nil); err == nil {
+			t.Fatalf("a file on another origin passes\n%s", out)
+		}
+		if second.Load() != 0 {
+			t.Errorf("the other origin is contacted %d times", second.Load())
 		}
 	})
 }
+
 func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
 	levels := map[string]int{"read": 1, "write": 2}
 	perms := func(job *yaml.Node) map[string]string {
@@ -467,13 +539,16 @@ func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
 		if got := perms(callee[name]); !maps.Equal(got, want) {
 			t.Errorf("%s's permissions are %v, want %v", name, got, want)
 		}
+		if get(callee[name], "if") != nil {
+			t.Errorf("the shared %s job has an if", name)
+		}
 	}
 	for _, name := range []string{"release.yml", "release-finish.yml"} {
 		ceiling := perms(jobs(t, name)["pipeline"])
 		for jobName, want := range narrow {
 			for key, level := range want {
 				if levels[ceiling[key]] < levels[level] {
-					t.Errorf("%s's call job grants no %s for release-pipeline.yml/%s", name, key, jobName)
+					t.Errorf("%s's call job grants no %s for %s", name, key, jobName)
 				}
 			}
 		}
@@ -482,13 +557,26 @@ func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
 	if got := get(pipeline, "uses"); got == nil || got.Value != "./.github/workflows/release-pipeline.yml" {
 		t.Fatal("the finish workflow does not reach the shared pipeline")
 	}
+	if got := get(pipeline, "if"); got == nil || got.Value != "github.ref == 'refs/heads/main'" {
+		t.Error("the finish pipeline is not gated on main")
+	}
 	if names := needsOf(t, pipeline); !slices.Equal(names, []string{"build", "fetch"}) {
-		t.Errorf("the pipeline job needs %v, want build and fetch", names)
+		t.Errorf("the pipeline job needs %v", names)
 	}
 	if names := needsOf(t, callee["package"]); !slices.Equal(names, []string{"check"}) {
-		t.Errorf("the package job needs %v, want check", names)
+		t.Errorf("the package job needs %v", names)
 	}
 	if names := needsOf(t, callee["release"]); !slices.Equal(names, []string{"package"}) {
-		t.Errorf("the release job needs %v, want package", names)
+		t.Errorf("the release job needs %v", names)
 	}
+	var ref string
+	for _, step := range get(callee["package"], "steps").Content {
+		if with := get(step, "with"); with != nil && get(with, "ref") != nil {
+			ref = get(with, "ref").Value
+		}
+	}
+	if ref != "refs/tags/${{ inputs.tag }}" {
+		t.Errorf("the package job checks out %q, want the qualified tag", ref)
+	}
+	mustHold(t, runOf(t, stepByName(t, callee["package"], "Bind the package build to the tag")), `refs/tags/${TAG}^{commit}`)
 }

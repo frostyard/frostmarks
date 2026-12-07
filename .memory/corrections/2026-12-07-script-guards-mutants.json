@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": "internal/workflowcheck release and finish guards",
+  "correction": "Bind guards to the exact script text and run the tag, ancestry and release-refusal steps with fake git and curl, so a weakened pattern, an allowed 200, a masked comparator, a dropped sidecar check, a wrong sign channel or version, and a forced-false trigger or job fail",
+  "evidence": "d1207-1 cross-review round 1, B3; TestFinishRunsOnlyOnMainWithATag, TestWorkflowsShareATagGroupAndPublishOnce, TestPendingSigningPublishesNothing and TestReleaseSigningPrecedesPackaging",
+  "promoted_to": "internal/workflowcheck/release_finish_test.go"
+}
