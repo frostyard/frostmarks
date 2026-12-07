@@ -192,7 +192,10 @@ func TestXPICompareRefusesOtherManifestChanges(t *testing.T) {
 		{"the last byte removed and it is not a line feed", noLF, noLF[:len(noLF)-1]},
 		{"a line feed removed elsewhere", "{\n\"version\":\"0.3.0\"\n}\n", "{\n\"version\":\"0.3.0\"}\n"},
 		{"a line feed added", rebuild[manifestName], rebuild[manifestName] + "\n"},
-		{"1 changed byte with the final line feed removed", rebuild[manifestName], "{\"version\":\"0.3.1\""},
+		// 1 byte shorter than the rebuilt manifest, closing brace kept, so only
+		// the byte comparison can refuse it.
+		{"1 changed byte with the final line feed removed", rebuild[manifestName], "{\"version\":\"0.3.1\"}"},
+		{"a final byte that is a CR, not a line feed", noLF + "\r", noLF},
 		{"shorter signed when the rebuilt manifest has no final line feed", noLF, noLF[:len(noLF)-2]},
 	}
 	for _, c := range cases {
@@ -207,18 +210,55 @@ func TestXPICompareRefusesOtherManifestChanges(t *testing.T) {
 }
 
 // TestXPICompareAppliesTheExceptionOnlyToTheRootManifest checks that the same
-// removal in another entry, or in a manifest.json below the root, fails.
+// removal in another entry, in a manifest.json below the root, or in an entry
+// whose name differs only in case fails, and that the failure names the entry.
 func TestXPICompareAppliesTheExceptionOnlyToTheRootManifest(t *testing.T) {
-	for _, name := range []string{"background.js", "popup/manifest.json"} {
+	for _, name := range []string{"background.js", "popup/manifest.json", "Manifest.json"} {
 		t.Run(name, func(t *testing.T) {
 			const body = "entry\n"
 			build := maps.Clone(rebuild)
 			build[name] = body
 			signed := maps.Clone(build)
 			signed[name] = strings.TrimSuffix(body, "\n")
-			if _, err := compare(t, build, pairsOf(signed)); err == nil {
+			_, err := compare(t, build, pairsOf(signed))
+			if err == nil {
 				t.Fatalf("the final line feed removal is accepted for %q", name)
 			}
+			if !strings.Contains(err.Error(), name) {
+				t.Fatalf("the failure for %q names no such entry: %v", name, err)
+			}
 		})
+	}
+}
+
+// TestXPICompareKeepsTheEntryChecksDuringTheManifestException checks that an
+// archive the exception accepts, with the signature's own entries, still fails
+// for an extra entry or a missing entry: the exception ends no comparison early
+// and covers no entry set.
+func TestXPICompareKeepsTheEntryChecksDuringTheManifestException(t *testing.T) {
+	accepted := func() map[string]string {
+		signed := withManifest(rebuild, strings.TrimSuffix(rebuild[manifestName], "\n"))
+		maps.Copy(signed, map[string]string{
+			"META-INF/manifest.mf": "signature\n",
+			"META-INF/mozilla.rsa": "signature bytes\n",
+		})
+		return signed
+	}
+	if output, err := compare(t, rebuild, pairsOf(accepted())); err != nil {
+		t.Fatalf("the accepted archive is refused: %v", err)
+	} else if !strings.Contains(output, "matched without its final line feed") {
+		t.Fatalf("the output does not name the exception: %q", output)
+	}
+
+	extra := accepted()
+	extra["extra.js"] = "not in the rebuild\n"
+	if _, err := compare(t, rebuild, pairsOf(extra)); err == nil {
+		t.Fatal("an extra entry passes while the manifest exception applies")
+	}
+
+	missing := accepted()
+	delete(missing, "popup/popup.js")
+	if _, err := compare(t, rebuild, pairsOf(missing)); err == nil {
+		t.Fatal("a missing entry passes while the manifest exception applies")
 	}
 }
