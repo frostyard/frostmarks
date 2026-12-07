@@ -1,0 +1,177 @@
+name: Finish a release
+run-name: "Finish release ${{ inputs.tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the vX.Y.Z tag whose version Mozilla has signed"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "24.21.0"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  EXTENSION_ID: "frostmarks@frostyard.invalid"
+  API: "https://addons.mozilla.org/api/v5"
+
+jobs:
+  build:
+    name: Check the tag and rebuild it
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.bind.outputs.sha }}
+    steps:
+      - name: Check the dispatch and the tag's form
+        id: check
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main || { echo "run this workflow on main, not $GITHUB_REF"; exit 1; }
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "the tag ${TAG} is not vMAJOR.MINOR.PATCH"; exit 1; }
+          printf 'version=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a branch name, a foreign commit or an existing release
+        id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          test -z "$(git ls-remote --heads origin "$TAG")" || { echo "${TAG} is also a branch"; exit 1; }
+          bound="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+          test "$(git rev-parse HEAD)" = "$bound" || { echo "HEAD is not ${TAG}'s commit"; exit 1; }
+          printf 'sha=%s\n' "$bound" >> "$GITHUB_OUTPUT"
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$bound" origin/main || { echo "${TAG} is not an ancestor of origin/main"; exit 1; }
+          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            404) : ;;
+            200) echo "the tag ${TAG} already has a GitHub release"; exit 1 ;;
+            *) echo "GitHub answered ${code} for the release lookup of ${TAG}"; exit 1 ;;
+          esac
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: corepack enable
+      - name: Build the tag's extension
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -eu
+          make extension-build IN_NSL='sh -c' EXTENSION_VERSION="${VERSION}"
+          mkdir -p build/extension-release
+          cd build/extension/chromium
+          zip -qr "$GITHUB_WORKSPACE/build/extension-release/frostmarks-chromium.zip" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-chromium
+          path: build/extension-release/frostmarks-chromium.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-firefox-unsigned
+          path: build/extension/firefox
+          if-no-files-found: error
+          retention-days: 7
+
+  fetch:
+    name: Fetch the signed version from Mozilla
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    steps:
+      - name: Fetch the signed version
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          test -n "$AMO_JWT_ISSUER" && test -n "$AMO_JWT_SECRET" || { echo "the AMO secrets are not set"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/dist" "$RUNNER_TEMP/amo"
+          detail="$RUNNER_TEMP/amo/version.json"
+          token() {
+            python3 -I - <<'PY'
+          import base64, hashlib, hmac, json, os, time, uuid
+          def e(raw): return base64.urlsafe_b64encode(raw).rstrip(b"=")
+          now = int(time.time())
+          h = e(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+          c = e(json.dumps({"iss": os.environ["AMO_JWT_ISSUER"], "jti": uuid.uuid4().hex, "iat": now, "exp": now + 60}, separators=(",", ":")).encode())
+          print((h + b"." + c + b"." + e(hmac.new(os.environ["AMO_JWT_SECRET"].encode(), h + b"." + c, hashlib.sha256).digest())).decode())
+          PY
+          }
+          curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
+            "$API/addons/addon/${EXTENSION_ID}/versions/${VERSION}/" -o "$detail" || {
+              echo "Mozilla's version detail could not be read"; exit 1; }
+          python3 -I - "$detail" "$VERSION" "$API" > "$RUNNER_TEMP/amo/verified" <<'PY'
+          import json, sys, urllib.parse
+          d = json.load(open(sys.argv[1]))
+          if not isinstance(d, dict): sys.exit("Mozilla's version detail is not an object")
+          f = d.get("file")
+          if not isinstance(f, dict): sys.exit("Mozilla's version detail names no file")
+          if d.get("channel") != "unlisted" or d.get("version") != sys.argv[2] or f.get("status") != "public" or f.get("is_mozilla_signed_extension") is not False:
+              sys.exit("not the unlisted, normally signed version %s" % (sys.argv[2],))
+          digest = f.get("hash")
+          if not isinstance(digest, str) or not digest.startswith("sha256:") or len(digest) != 71 or any(c not in "0123456789abcdef" for c in digest[7:]): sys.exit("no SHA-256 digest")
+          api = urllib.parse.urlsplit(sys.argv[3])
+          try: target = urllib.parse.urlsplit(f.get("url"))
+          except (TypeError, ValueError): sys.exit("Mozilla's file names no URL")
+          if target.scheme != "https" or target.username or target.password: sys.exit("not plain HTTPS")
+          if (target.hostname, target.port) != (api.hostname, api.port): sys.exit("not on Mozilla's own host")
+          print(f["url"])
+          print(digest[7:])
+          PY
+          url="$(sed -n 1p "$RUNNER_TEMP/amo/verified")"
+          digest="$(sed -n 2p "$RUNNER_TEMP/amo/verified")"
+          archive="$GITHUB_WORKSPACE/dist/frostmarks-firefox.xpi"
+          curl -sS --fail-with-body --connect-timeout 10 --max-time 300 \
+            -L --max-redirs 0 --proto '=https' \
+            -H "Authorization: JWT $(token)" -o "$archive" "$url"
+          actual="$(sha256sum "$archive" | cut -d' ' -f1)"
+          test "$actual" = "$digest" || { echo "the signed file does not match the digest in Mozilla's response"; exit 1; }
+          (cd "$GITHUB_WORKSPACE" && sha256sum dist/frostmarks-firefox.xpi) > "$archive.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-firefox-signed
+          path: |
+            dist/frostmarks-firefox.xpi
+            dist/frostmarks-firefox.xpi.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  pipeline:
+    name: Publish the release
+    needs: [build, fetch]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      tag: ${{ inputs.tag }}
+      source-sha: ${{ needs.build.outputs.sha }}

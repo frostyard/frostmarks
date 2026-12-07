@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release-pipeline.yml package",
+  "correction": "The package job must build the tag's commit, not the caller's: it checks out refs/tags/<tag> and asserts HEAD is refs/tags/<tag>^{commit} before the web UI and the .deb",
+  "evidence": "d1207-1 cross-review round 1, B1; TestSignedVersionReachesTheSharedPipeline and TestFinishRunsOnlyOnMainWithATag",
+  "promoted_to": ".github/workflows/release-pipeline.yml"
+}

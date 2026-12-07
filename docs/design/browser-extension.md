@@ -196,9 +196,9 @@ tab or a restarted worker resumes at the first step not done.
   Chromium build. The job then installs the signed `.xpi` in a normal headless
   Mozilla Firefox ESR profile, with signatures required, and goes on only if
   Firefox enables it; the ESR archive is pinned by its SHA-256, because the
-  runner's own sources hold none. If signing is refused or fails, or that check
-  fails, the release fails before it builds the `.deb`, and it publishes
-  nothing.
+  runner's own sources hold none. If signing is refused or fails without an
+  observed awaiting-review version, or that check fails, the release fails
+  before it builds the `.deb`, and it publishes nothing.
 - **Mozilla may take a day to sign** ([ADR-0011](../adr/0011-finish-a-release-after-mozillas-review.md)).
   The signing step waits 15 minutes for approval. If the version still awaits
   it, the run ends pending: the install check, the package and the release do
@@ -211,9 +211,10 @@ tab or a restarted worker resumes at the first step not done.
   the tag's number, with the add-on owner's token, from Mozilla's own host only.
   The entries of that file, except `META-INF/`, must be the rebuilt Firefox
   build's entries, byte for byte. The install check, the package and the
-  release then run as in `release.yml`, from 1 shared definition that receives
-  no secret. A run ends pending only on an observed awaiting-review version, and
-  the 2 workflows run 1 at a time for a tag.
+  release then run as in `release.yml`, from 1 shared workflow
+  (`release-pipeline.yml`) that receives no secret and refuses a tag that
+  already has a release; a run ends pending only on an awaiting-review version.
+  The workflows run 1 at a time for a tag.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
   (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to

@@ -20,6 +20,13 @@ lodge serves them at `https://LODGE/app/marks/extension/`, so frostmarks' page
 in lodge shows **Download for Firefox** and **Download for Chromium** when the
 package ships them.
 
+## When the files appear
+
+The release's files appear only after Mozilla has signed the Firefox build.
+Mozilla sometimes holds a new version for review, which can take a day or more,
+so the files can lag the tag. Until then, the release's package and lodge's
+links are not there; nothing is published unsigned.
+
 ## Firefox
 
 1. Download `frostmarks-firefox.xpi`, or copy it from the directory above.

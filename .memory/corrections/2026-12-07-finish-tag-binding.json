@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release-finish.yml build",
+  "correction": "Check out only refs/tags/<tag>, reject a same-named branch, bind HEAD to refs/tags/<tag>^{commit}, and check ancestry on that bound commit",
+  "evidence": "d1207-1 cross-review round 1, B4; TestFinishRunsOnlyOnMainWithATag runs the tag and refusal steps with fake git",
+  "promoted_to": ".github/workflows/release-finish.yml"
+}

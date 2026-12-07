@@ -141,32 +141,46 @@ func decodeSegment(t *testing.T, segment string) []byte {
 	return raw
 }
 
-// TestAMORequestsCarryAFreshJWT checks the validation's requests: each 1 is
-// authorized by an HS256 JWT with the issuer, a unique jti, iat and a short exp,
-// minted for that request, and no request uses Basic auth.
-
-func TestAMOSecretsHaveOneReaderEach(t *testing.T) {
+func TestOnlyAllowlistedJobsReadTheAMOSecrets(t *testing.T) {
 	var readers []string
 	for name := range workflows(t) {
 		for jobName, job := range jobs(t, name) {
+			where := name + "/" + jobName
+			if uses := get(job, "uses"); uses != nil && strings.Contains(uses.Value, "release-pipeline") && get(job, "secrets") != nil {
+				t.Errorf("%s passes secrets to the pipeline", where)
+			}
 			if !readsAMOSecret(job) {
 				continue
 			}
-			readers = append(readers, name+"/"+jobName)
-			if got := checkoutSteps(job); len(got) > 0 {
-				t.Errorf("%s/%s reads an AMO secret and checks out code: %v", name, jobName, got)
+			readers = append(readers, where)
+			steps := 0
+			for _, step := range get(job, "steps").Content {
+				if readsAMOSecret(step) {
+					steps++
+				}
 			}
-			if get(job, "timeout-minutes") == nil {
-				t.Errorf("%s/%s reads an AMO secret and has no timeout", name, jobName)
+			if got := checkoutSteps(job); len(got) > 0 {
+				t.Errorf("%s reads a secret and checks out code: %v", where, got)
+			}
+			if get(job, "timeout-minutes") == nil || steps != 1 {
+				t.Errorf("%s has no timeout or %d secret steps, want 1", where, steps)
 			}
 		}
 	}
 	slices.Sort(readers)
-	want := []string{"amo-validate.yml/validate", "release.yml/sign"}
-	if !slices.Equal(readers, want) {
-		t.Errorf("the AMO secrets' readers are %v, want %v", readers, want)
+	if want := []string{"amo-validate.yml/validate", "release-finish.yml/fetch", "release.yml/sign"}; !slices.Equal(readers, want) {
+		t.Errorf("the readers are %v, want %v", readers, want)
+	}
+	mustLack(t, runScripts(jobs(t, "release-finish.yml")["fetch"]), "web-ext", "unzip", "tar ", "node ", "npm ", "pnpm ", "make ", "go run", "cd dist")
+	call := get(get(workflows(t)["release-pipeline.yml"], "on"), "workflow_call")
+	if call == nil || get(call, "secrets") != nil {
+		t.Error("the shared pipeline is not a secretless reusable workflow")
 	}
 }
+
+// TestAMORequestsCarryAFreshJWT checks the validation's requests: each 1 is
+// authorized by an HS256 JWT with the issuer, a unique jti, iat and a short exp,
+// minted for that request, and no request uses Basic auth.
 
 // TestReleaseSigningPrecedesPackaging checks the release's order: the build job
 // holds no secret and compiles the unsigned extension, the signing job sends it
@@ -522,18 +536,21 @@ func TestAMOSecretIsReadInOneStep(t *testing.T) {
 				var names []string
 				if env != nil {
 					for i := 0; i+1 < len(env.Content); i += 2 {
-						names = append(names, env.Content[i].Value)
+						if strings.Contains(env.Content[i+1].Value, amoSecretMark) {
+							names = append(names, env.Content[i].Value)
+						}
 					}
 				}
 				readers = append(readers, reader{where: workflow + "/" + jobName, names: names})
 			}
 		}
 	}
-	if len(readers) != 2 {
-		t.Fatalf("the AMO key is read in %d steps, want 2: %v", len(readers), readers)
+	if len(readers) != 3 {
+		t.Fatalf("the AMO key is read in %d steps, want 3: %v", len(readers), readers)
 	}
 	want := map[string][]string{
 		"amo-validate.yml/validate": {"AMO_JWT_ISSUER", "AMO_JWT_SECRET"},
+		"release-finish.yml/fetch":  {"AMO_JWT_ISSUER", "AMO_JWT_SECRET"},
 		"release.yml/sign":          {"WEB_EXT_API_KEY", "WEB_EXT_API_SECRET"},
 	}
 	for _, got := range readers {
@@ -600,15 +617,15 @@ func TestSignerToolingIsLockedAndSecretless(t *testing.T) {
 }
 
 // TestFirefoxESRIsAPinnedMozillaArchive checks the signed add-on's check: it
-// installs Mozilla's own ESR archive, verified by the SHA-256 that the workflow
-// pins, keeps signatures required, and installs no distribution's firefox-esr,
-// whose apt source no longer holds it.
+// installs Mozilla's own ESR archive, verified by the SHA-256 that the shared
+// pipeline pins, keeps signatures required, and installs no distribution's
+// firefox-esr, whose apt source no longer holds it.
 func TestFirefoxESRIsAPinnedMozillaArchive(t *testing.T) {
-	check := jobs(t, "release.yml")["check"]
+	check := jobs(t, "release-pipeline.yml")["check"]
 	if check == nil {
-		t.Fatal("release.yml has no job check")
+		t.Fatal("release-pipeline.yml has no job check")
 	}
-	root := workflows(t)["release.yml"]
+	root := workflows(t)["release-pipeline.yml"]
 	env := get(root, "env")
 	var url, sum string
 	for i := 0; env != nil && i+1 < len(env.Content); i += 2 {
@@ -643,13 +660,10 @@ func TestFirefoxESRIsAPinnedMozillaArchive(t *testing.T) {
 
 // TestSourceArchiveComesFromTheTaggedCommit checks the source Mozilla reviews:
 // the build job archives the tagged commit's extension directory, and the
-// signing job sends that archive without executing it.
+// signing job sends that archive without executing it. A finish run sends no
+// source: the version it finishes was submitted with its own.
 func TestSourceArchiveComesFromTheTaggedCommit(t *testing.T) {
-	build := jobs(t, "release.yml")["build"]
-	if build == nil {
-		t.Fatal("release.yml has no job build")
-	}
-	scripts := runScripts(build)
+	scripts := runScripts(jobs(t, "release.yml")["build"])
 	if !scriptHolds(scripts, "git archive") || !scriptHolds(scripts, "HEAD extension") {
 		t.Error("the build job archives no source from the tagged commit")
 	}
@@ -670,26 +684,49 @@ func slicesContains(values []string, want string) bool {
 
 // TestReleaseSigningPrecedesPackaging checks the release's order: the build job
 // holds no secret and compiles the unsigned extension, the signing job sends it
-// and times out, and the package is built only after the signed archive came
-// back.
+// and times out, and the shared pipeline runs only after the signed archive came
+// back, its install check before the package and the release.
 func TestReleaseSigningPrecedesPackaging(t *testing.T) {
 	release := jobs(t, "release.yml")
-	build, sign, check, pkg := release["build"], release["sign"], release["check"], release["package"]
-	if build == nil || sign == nil || check == nil || pkg == nil {
-		t.Fatalf("release.yml has no job build, sign, check or package")
+	build, sign, pipeline := release["build"], release["sign"], release["pipeline"]
+	if build == nil || sign == nil || pipeline == nil {
+		t.Fatalf("release.yml has no job build, sign or pipeline")
 	}
-	if readsAMOSecret(build) || readsAMOSecret(check) || readsAMOSecret(pkg) {
-		t.Error("a release job that builds from the repository reads an AMO secret")
+	if readsAMOSecret(build) {
+		t.Error("the build job reads an AMO secret")
 	}
 	if needs := needsOf(t, sign); !slices.Contains(needs, "build") {
 		t.Errorf("the signing job needs %v, want build", needs)
 	}
-	if needs := needsOf(t, pkg); !slices.Contains(needs, "sign") || !slices.Contains(needs, "check") {
-		t.Errorf("the package job needs %v, want sign and check, so a failed or timed-out signing builds nothing", needs)
-	}
 	if !scriptHolds(runScripts(sign), "timeout") || !scriptHolds(runScripts(sign), "web-ext sign") {
 		t.Error("the signing job runs no timed web-ext sign")
 	}
+	if !scriptHolds(runScripts(sign), "timeout --signal=TERM 1320") || !scriptHolds(runScripts(sign), "--timeout 300000") || !scriptHolds(runScripts(sign), "--approval-timeout 900000") {
+		t.Error("the signing job does not give Mozilla the full 15 minutes")
+	}
+	if got := get(sign, "timeout-minutes"); got == nil || got.Value != "30" {
+		t.Error("the signing job has no 30-minute floor")
+	}
+	if got := get(pipeline, "uses"); got == nil || got.Value != "./.github/workflows/release-pipeline.yml" {
+		t.Fatalf("release.yml's pipeline job uses %v, want the shared release pipeline", got)
+	}
+	if names := needsOf(t, pipeline); !slices.Contains(names, "sign") {
+		t.Errorf("the pipeline job needs %v, want sign", names)
+	}
+	chain := jobs(t, "release-pipeline.yml")
+	check, pkg, rel := chain["check"], chain["package"], chain["release"]
+	if check == nil || pkg == nil || rel == nil {
+		t.Fatal("release-pipeline.yml has no job check, package or release")
+	}
+	if names := needsOf(t, pkg); !slices.Equal(names, []string{"check"}) {
+		t.Errorf("the package job needs %v, want check, so a failed install check builds nothing", names)
+	}
+	if names := needsOf(t, rel); !slices.Equal(names, []string{"package"}) {
+		t.Errorf("the release job needs %v, want package", names)
+	}
+	compare := runOf(t, stepByName(t, check, "Compare the signed archive with the rebuild"))
+	mustHold(t, compare, "set -eu", "sha256sum -c dist/frostmarks-firefox.xpi.sha256", "go run ./internal/cmd/xpicompare")
+	mustLack(t, []string{compare}, "|| true", "|| :")
 	if !scriptHolds(runScripts(pkg), "make deb") {
 		t.Error("the package job runs no make deb")
 	}

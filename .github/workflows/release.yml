@@ -8,7 +8,9 @@
 # no code, runs nothing from the build's artifacts, and gets its tooling from
 # the secretless signer job and its source archive from the secretless build
 # job. Signing reads the AMO key only through the environment of its 1 sign
-# step, as WEB_EXT_API_KEY and WEB_EXT_API_SECRET.
+# step, as WEB_EXT_API_KEY and WEB_EXT_API_SECRET. It waits 15 minutes: a signed
+# version goes on to the shared pipeline, and an awaiting-review version ends
+# state=pending (docs/adr/0011).
 name: Release
 
 on:
@@ -18,19 +20,14 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 env:
   NODE_VERSION: "24.21.0"
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-  # The Firefox add-on's fixed id, which the profile install needs
-  # (extension/manifests/manifest.firefox.json).
   EXTENSION_ID: "frostmarks@frostyard.invalid"
-  # Mozilla's ESR archive, and the SHA-256 of the file this release installs
-  # (140.9.1esr, linux-x86_64, en-US).
-  ESR_URL: "https://archive.mozilla.org/pub/firefox/releases/140.9.1esr/linux-x86_64/en-US/firefox-140.9.1esr.tar.xz"
-  ESR_SHA256: "d48eed087fd24dcfbb2bfe8fbd897a6c917f6b0d253723f4e8b48ab925f99ad1"
+  API: "https://addons.mozilla.org/api/v5"
 
 jobs:
   build:
@@ -131,16 +128,15 @@ jobs:
           retention-days: 7
 
   sign:
-    # The only job that holds the AMO key. It checks out no code and runs
-    # nothing from the build's artifacts: it unpacks the lockfile's tooling,
-    # sends the unsigned build, and uploads what Mozilla signed. A signing
-    # failure or timeout fails the run before any package is built.
+    # The only job that holds the AMO key: no checkout, no build content.
     name: Sign the Firefox build (unlisted)
     needs: [build, signer]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       actions: read
+    outputs:
+      state: ${{ steps.sign.outputs.state }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -162,9 +158,6 @@ jobs:
           SIGNER_SHA256: ${{ needs.signer.outputs.signer-sha256 }}
         run: |
           set -eu
-          # The expected digest comes from the signer job's own output, and the
-          # archive is hashed here, before it is unpacked and before any key is
-          # in reach.
           printf '%s' "$SIGNER_SHA256" | grep -Eqx '[0-9a-f]{64}' || { echo "the signer job published no digest"; exit 1; }
           actual="$(sha256sum signer/signer.tar.gz | cut -d' ' -f1)"
           test "$actual" = "$SIGNER_SHA256" || { echo "the signer archive does not match the digest the signer job published"; exit 1; }
@@ -174,26 +167,72 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tools"
           tar -xzf signer/signer.tar.gz -C "$RUNNER_TEMP/tools"
           test -f "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js"
-      # The only step whose environment holds the key, which web-ext reads as
-      # WEB_EXT_API_KEY and WEB_EXT_API_SECRET.
+      # The only step whose environment holds the key.
       - name: Sign
+        id: sign
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -eu
           test -n "$WEB_EXT_API_KEY" && test -n "$WEB_EXT_API_SECRET" || { echo "the AMO secrets are not set"; exit 1; }
           test -f source/frostmarks-extension-source.tar.gz || { echo "the source archive is missing"; exit 1; }
+          version="${TAG#v}"
           mkdir -p dist
-          timeout --signal=TERM 600 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
-            --channel unlisted --no-input --timeout 540000 \
+          status=0
+          timeout --signal=TERM 1320 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
+            --channel unlisted --no-input --timeout 300000 --approval-timeout 900000 \
             --source-dir firefox --artifacts-dir dist \
-            --upload-source-code source/frostmarks-extension-source.tar.gz
-          xpi="$(find dist -maxdepth 1 -name '*.xpi' -print -quit)"
-          test -n "$xpi" || { echo "web-ext sign returned no .xpi"; exit 1; }
-          cp "$xpi" dist/frostmarks-firefox.xpi
-          sha256sum dist/frostmarks-firefox.xpi | tee dist/frostmarks-firefox.xpi.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            --upload-source-code source/frostmarks-extension-source.tar.gz || status=$?
+          if [ "$status" -eq 0 ]; then
+            xpi="$(find dist -maxdepth 1 -name '*.xpi' -print -quit)"
+            test -n "$xpi" || { echo "web-ext sign returned no .xpi"; exit 1; }
+            cp "$xpi" dist/frostmarks-firefox.xpi
+            sha256sum dist/frostmarks-firefox.xpi | tee dist/frostmarks-firefox.xpi.sha256
+            printf 'state=signed\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "web-ext sign returned no signed file (status ${status}); reading Mozilla's version detail"
+          detail="$RUNNER_TEMP/version.json"
+          token() {
+            python3 -I - <<'PY'
+          import base64, hashlib, hmac, json, os, time, uuid
+          e = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=")
+          now = int(time.time())
+          h = e(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+          c = e(json.dumps({"iss": os.environ["WEB_EXT_API_KEY"], "jti": uuid.uuid4().hex, "iat": now, "exp": now + 60}, separators=(",", ":")).encode())
+          print((h + b"." + c + b"." + e(hmac.new(os.environ["WEB_EXT_API_SECRET"].encode(), h + b"." + c, hashlib.sha256).digest())).decode())
+          PY
+          }
+          curl -sS --fail-with-body --connect-timeout 10 --max-time 60 \
+            -H "Authorization: JWT $(token)" \
+            "$API/addons/addon/${EXTENSION_ID}/versions/${version}/" -o "$detail" || {
+              echo "Mozilla's version detail could not be read"; exit 1; }
+          state="$(python3 -I - "$detail" "$version" <<'PY'
+          import json, sys
+          try: detail = json.load(open(sys.argv[1]))
+          except (OSError, ValueError): sys.exit("Mozilla's version detail is not JSON")
+          file = detail.get("file") if isinstance(detail, dict) else None
+          if not isinstance(file, dict): sys.exit("Mozilla's version detail names no file")
+          if detail.get("channel") != "unlisted" or detail.get("version") != sys.argv[2]: sys.exit("not this unlisted version")
+          if file.get("status") == "public": sys.exit("signed meanwhile; finish the tag with release-finish.yml")
+          if file.get("status") != "unreviewed": sys.exit("status %r is not awaiting review" % (file.get("status"),))
+          print("pending")
+          PY
+          )" || exit 1
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+          {
+            echo "### The release waits for Mozilla's review"
+            echo
+            echo "- add-on: \`${EXTENSION_ID}\`"
+            echo "- version: \`${version}\`"
+            echo
+            echo "Nothing was published. Run release-finish.yml on main with the tag \`${TAG}\` once Mozilla has signed the version."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the signed file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sign.outputs.state == 'signed'
         with:
           name: extension-firefox-signed
           path: |
@@ -202,150 +241,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  check:
-    # The signed archive goes into a normal, non-temporary Firefox ESR profile
-    # with signatures required; the release stops unless Firefox enables it.
-    name: Install the signed add-on in Firefox ESR
-    needs: sign
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      actions: read
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension-firefox-signed
-          path: dist
-      - name: Install Mozilla's pinned Firefox ESR
-        run: |
-          set -eu
-          curl -fsSLo "$RUNNER_TEMP/firefox-esr.tar.xz" "$ESR_URL"
-          printf '%s  %s\n' "$ESR_SHA256" "$RUNNER_TEMP/firefox-esr.tar.xz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/esr"
-          tar -xJf "$RUNNER_TEMP/firefox-esr.tar.xz" -C "$RUNNER_TEMP/esr"
-          # The archive's runtime libraries; the stock runner has none of them.
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 \
-            libx11-xcb1 libxtst6 libgbm1 libxrender1 libxcomposite1 libxdamage1 \
-            libxfixes3 libxrandr2 libpango-1.0-0 libatk1.0-0t64 libcups2t64
-          "$RUNNER_TEMP/esr/firefox/firefox" --version
-      - name: Load the add-on and check that Firefox enables it
-        run: |
-          set -eu
-          cd dist
-          sha256sum -c frostmarks-firefox.xpi.sha256
-          cd ..
-          profile="$RUNNER_TEMP/profile"
-          mkdir -p "$profile/extensions"
-          # A normal profile install, not a temporary one: the archive is a file
-          # of the profile's extensions directory, and signatures are required.
-          cp dist/frostmarks-firefox.xpi "$profile/extensions/${EXTENSION_ID}.xpi"
-          printf '%s\n' \
-            'user_pref("xpinstall.signatures.required", true);' \
-            'user_pref("extensions.autoDisableScopes", 0);' > "$profile/user.js"
-          MOZ_HEADLESS=1 "$RUNNER_TEMP/esr/firefox/firefox" --profile "$profile" --no-remote about:blank &
-          pid=$!
-          status=1
-          for _ in $(seq 1 60); do
-            if python3 - "$profile/extensions.json" "$EXTENSION_ID" <<'PY'
-          import json, sys
-          try:
-              with open(sys.argv[1]) as handle:
-                  addons = json.load(handle).get("addons", [])
-          except (OSError, ValueError):
-              sys.exit(1)
-          found = [a for a in addons if a.get("id") == sys.argv[2]]
-          sys.exit(0 if found and found[0].get("active") and not found[0].get("userDisabled") else 1)
-          PY
-            then status=0; break; fi
-            sleep 2
-          done
-          kill "$pid" 2>/dev/null || true
-          wait "$pid" 2>/dev/null || true
-          if [ "$status" -ne 0 ]; then echo "Firefox ESR does not list ${EXTENSION_ID} as an enabled add-on"; exit 1; fi
-          {
-            echo "### The signed add-on, accepted by Firefox ESR"
-            echo
-            echo "- add-on: \`${EXTENSION_ID}\`, enabled in a normal headless profile"
-            echo "- sha256: \`$(cut -d' ' -f1 dist/frostmarks-firefox.xpi.sha256)\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  package:
-    name: Build and check the .deb
-    needs: [build, sign, check]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      # The locked nFPM, checksum-verified, as `mise install` does.
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          install: true
-          install_args: nfpm
-          cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - run: corepack enable
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension-firefox-signed
-          path: build/extension-release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension-chromium
-          path: build/extension-release
-      - name: Build the web UI
-        run: make web-build IN_NSL='sh -c'
-      - name: Build and check the .deb
-        env:
-          TAG: ${{ github.ref_name }}
-        run: make deb DEB_VERSION="${TAG#v}" EXTENSION_DIR=build/extension-release
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: deb
-          path: dist/*.deb
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    name: Attest and release
-    needs: package
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  pipeline:
+    name: Publish the release
+    needs: [sign]
+    if: needs.sign.outputs.state == 'signed'
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
-      actions: read
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: deb
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension-firefox-signed
-          path: extension
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension-chromium
-          path: extension
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*.deb
-      - name: Create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          rm -f extension/frostmarks-firefox.xpi.sha256
-          gh release create "$TAG" dist/*.deb extension/* --verify-tag --generate-notes --title "$TAG"
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      tag: ${{ github.ref_name }}
+      source-sha: ${{ github.sha }}
