@@ -1,6 +1,8 @@
 // Command xpicompare checks the signed Firefox archive against the rebuild of
 // the tag (docs/adr/0011): every entry except META-INF/ must be the rebuild's,
-// byte for byte, with no entry missing or extra.
+// byte for byte, with no entry missing or extra. One change is accepted, in the
+// root manifest.json alone: Mozilla's signing drops its final line feed, so the
+// signed entry may be the rebuild's with exactly that byte removed.
 //
 //	go run ./internal/cmd/xpicompare -signed dist/frostmarks-firefox.xpi -build build/extension/firefox
 package main
@@ -17,7 +19,10 @@ import (
 	"strings"
 )
 
-const signatureDir = "META-INF/"
+const (
+	signatureDir = "META-INF/"
+	rootManifest = "manifest.json"
+)
 
 func main() {
 	signed := flag.String("signed", "", "the signed .xpi Mozilla returned")
@@ -42,12 +47,16 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	finalLFDropped := false
 	for name, want := range rebuilt {
 		got, ok := signed[name]
 		switch {
 		case !ok:
 			return fmt.Errorf("%q is missing from the signed archive", name)
-		case !bytes.Equal(got, want):
+		case bytes.Equal(got, want):
+		case name == rootManifest && droppedFinalLF(got, want):
+			finalLFDropped = true
+		default:
 			return fmt.Errorf("%q differs from the rebuild", name)
 		}
 	}
@@ -56,8 +65,25 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 			return fmt.Errorf("%q is in the signed archive and not in the rebuild", name)
 		}
 	}
+	if finalLFDropped {
+		fmt.Fprintf(stdout, "xpicompare: %d entries match, %s ignored, %s matched without its final line feed\n", len(signed), signatureDir, rootManifest)
+		return nil
+	}
 	fmt.Fprintf(stdout, "xpicompare: %d entries match, %s ignored\n", len(signed), signatureDir)
 	return nil
+}
+
+// droppedFinalLF reports whether got is want with exactly its last byte
+// removed and that byte is a line feed (0x0A). Mozilla's signing drops that 1
+// byte of the root manifest.json; nothing else may differ.
+func droppedFinalLF(got, want []byte) bool {
+	if len(want) != len(got)+1 {
+		return false
+	}
+	if want[len(want)-1] != '\n' {
+		return false
+	}
+	return bytes.Equal(got, want[:len(want)-1])
 }
 
 func signedEntries(path string) (map[string][]byte, error) {

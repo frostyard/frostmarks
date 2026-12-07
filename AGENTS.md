@@ -201,8 +201,11 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   signed version goes on; an awaiting-review one ends `state=pending`, names the
   add-on and version in the summary, and publishes nothing; anything else fails.
   The shared `release-pipeline.yml` compares the signed archive with the build
-  (`internal/cmd/xpicompare`), installs it in Firefox ESR, and packages,
-  attests and releases. `make deb` stages the tree
+  (`internal/cmd/xpicompare`): its entries, except `META-INF/`, must be the
+  build's byte for byte, with no entry missing or extra, and 1 exception: the
+  root `manifest.json` may be the build's without its final line feed, which
+  Mozilla's signing drops. It then installs the archive in Firefox ESR, and
+  packages, attests and releases. `make deb` stages the tree
   (`internal/cmd/stage`, which writes `extension/files.json`), builds
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`
   pins, and checks it (`internal/cmd/debcheck`). A signing that ends neither

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -18,8 +19,16 @@ var rebuild = map[string]string{
 
 func check(t *testing.T, pairs [][2]string) error {
 	t.Helper()
+	_, err := compare(t, rebuild, pairs)
+	return err
+}
+
+// compare runs the command on a signed archive of pairs against the given
+// build, and returns the command's output.
+func compare(t *testing.T, build map[string]string, pairs [][2]string) (string, error) {
+	t.Helper()
 	dir := t.TempDir()
-	for name, body := range rebuild {
+	for name, body := range build {
 		path := filepath.Join(dir, "build", filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -49,7 +58,24 @@ func check(t *testing.T, pairs [][2]string) error {
 	if err := handle.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return run(path, filepath.Join(dir, "build"), &strings.Builder{})
+	var stdout strings.Builder
+	err = run(path, filepath.Join(dir, "build"), &stdout)
+	return stdout.String(), err
+}
+
+// pairsOf renders a signed archive's entries in a fixed order, so that every
+// case writes the same archive.
+func pairsOf(signed map[string]string) [][2]string {
+	names := make([]string, 0, len(signed))
+	for name := range signed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	pairs := make([][2]string, 0, len(names))
+	for _, name := range names {
+		pairs = append(pairs, [2]string{name, signed[name]})
+	}
+	return pairs
 }
 
 func checkCase(t *testing.T, signed map[string]string) error {
@@ -116,5 +142,83 @@ func TestXPICompareRefusesAMissingEntry(t *testing.T) {
 	delete(signed, "popup/popup.js")
 	if err := checkCase(t, signed); err == nil {
 		t.Fatal("a missing entry passes")
+	}
+}
+
+// manifestName is the root manifest's entry, spelled here so that these tests
+// build and run against a command that lacks the exception.
+const manifestName = "manifest.json"
+
+// withManifest is the signed archive of build with another root manifest.
+func withManifest(build map[string]string, manifest string) map[string]string {
+	signed := maps.Clone(build)
+	signed[manifestName] = manifest
+	return signed
+}
+
+// TestXPICompareAcceptsManifestWithoutFinalLF checks the 1 accepted change
+// (ADR-0011): the signed root manifest.json is the rebuild's without its final
+// line feed, and the output names that exception. An identical manifest still
+// passes, without the exception.
+func TestXPICompareAcceptsManifestWithoutFinalLF(t *testing.T) {
+	signed := withManifest(rebuild, strings.TrimSuffix(rebuild[manifestName], "\n"))
+	output, err := compare(t, rebuild, pairsOf(signed))
+	if err != nil {
+		t.Fatalf("the manifest without its final line feed is refused: %v", err)
+	}
+	if !strings.Contains(output, "manifest.json matched without its final line feed") {
+		t.Fatalf("the output does not name the exception: %q", output)
+	}
+	output, err = compare(t, rebuild, pairsOf(signedPlus(nil)))
+	if err != nil {
+		t.Fatalf("the identical manifest is refused: %v", err)
+	}
+	if strings.Contains(output, "without its final line feed") {
+		t.Fatalf("the output names the exception for an identical manifest: %q", output)
+	}
+}
+
+// TestXPICompareRefusesOtherManifestChanges checks that every other difference
+// in the root manifest.json fails, including a shorter signed entry when the
+// rebuild has no final line feed.
+func TestXPICompareRefusesOtherManifestChanges(t *testing.T) {
+	const noLF = "{\"version\":\"0.3.0\"}"
+	cases := []struct {
+		what   string
+		build  string
+		signed string
+	}{
+		{"2 final line feeds removed", rebuild[manifestName] + "\n", noLF},
+		{"the last byte removed and it is not a line feed", noLF, noLF[:len(noLF)-1]},
+		{"a line feed removed elsewhere", "{\n\"version\":\"0.3.0\"\n}\n", "{\n\"version\":\"0.3.0\"}\n"},
+		{"a line feed added", rebuild[manifestName], rebuild[manifestName] + "\n"},
+		{"1 changed byte with the final line feed removed", rebuild[manifestName], "{\"version\":\"0.3.1\""},
+		{"shorter signed when the rebuilt manifest has no final line feed", noLF, noLF[:len(noLF)-2]},
+	}
+	for _, c := range cases {
+		t.Run(c.what, func(t *testing.T) {
+			build := maps.Clone(rebuild)
+			build[manifestName] = c.build
+			if _, err := compare(t, build, pairsOf(withManifest(build, c.signed))); err == nil {
+				t.Fatalf("%s passes", c.what)
+			}
+		})
+	}
+}
+
+// TestXPICompareAppliesTheExceptionOnlyToTheRootManifest checks that the same
+// removal in another entry, or in a manifest.json below the root, fails.
+func TestXPICompareAppliesTheExceptionOnlyToTheRootManifest(t *testing.T) {
+	for _, name := range []string{"background.js", "popup/manifest.json"} {
+		t.Run(name, func(t *testing.T) {
+			const body = "entry\n"
+			build := maps.Clone(rebuild)
+			build[name] = body
+			signed := maps.Clone(build)
+			signed[name] = strings.TrimSuffix(body, "\n")
+			if _, err := compare(t, build, pairsOf(signed)); err == nil {
+				t.Fatalf("the final line feed removal is accepted for %q", name)
+			}
+		})
 	}
 }
