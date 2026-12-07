@@ -24,9 +24,8 @@ package ships them.
 
 The release's files appear only after Mozilla has signed the Firefox build.
 Mozilla sometimes holds a new version for review, which can take a day or more,
-so the files can appear some time after the release is tagged. Until then, the
-release's package and lodge's download links are not there; nothing is
-published unsigned.
+so the files can lag the tag. Until then, the release's package and lodge's
+links are not there; nothing is published unsigned.
 
 ## Firefox
 

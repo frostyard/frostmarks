@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": ".github/workflows/release-pipeline.yml guards",
+  "correction": "No continue-on-error on the shared check, package or release job or any of their steps, so the compare step, the check job or the install step cannot be made non-failing",
+  "evidence": "d1207-1 cross-review round 3, B3; mutations M10f/M10g/M10h",
+  "promoted_to": "internal/workflowcheck/release_finish_test.go"
+}

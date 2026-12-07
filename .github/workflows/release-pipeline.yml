@@ -1,4 +1,3 @@
-# The release pipeline, for a tag and a release-finish run (docs/adr/0011).
 name: Release pipeline
 
 on:

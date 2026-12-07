@@ -1,5 +1,3 @@
-# Finish a release after Mozilla's review (docs/adr/0011): a manual run on main
-# with the tag. The fetch job holds the key and downloads the signed version.
 name: Finish a release
 run-name: "Finish release ${{ inputs.tag }}"
 

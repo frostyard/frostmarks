@@ -44,10 +44,10 @@ func run(signedPath, buildDir string, stdout io.Writer) error {
 	}
 	for name, want := range rebuilt {
 		got, ok := signed[name]
-		if !ok {
+		switch {
+		case !ok:
 			return fmt.Errorf("%q is missing from the signed archive", name)
-		}
-		if !bytes.Equal(got, want) {
+		case !bytes.Equal(got, want):
 			return fmt.Errorf("%q differs from the rebuild", name)
 		}
 	}
