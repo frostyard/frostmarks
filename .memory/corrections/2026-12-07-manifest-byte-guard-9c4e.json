@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": "internal/cmd/xpicompare tests, plan 0002 P3-S2b comparison contract",
+  "correction": "A rejection case for a changed manifest byte has to differ by exactly that 1 byte, with the closing brace kept: a fixture that is shorter for another reason is refused by the length check, so it proves neither the byte comparison nor a mutation of it.",
+  "evidence": "frostyard/frostmarks branch fix/d1207-4-manifest-final-lf, cross-review round 1 blocker B1 at main_test.go:195; a mutation comparing only the first and last retained bytes passed the earlier fixture and fails the corrected one",
+  "promoted_to": ""
+}

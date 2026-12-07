@@ -210,8 +210,10 @@ tab or a restarted worker resumes at the first step not done.
   code, submits nothing, and downloads the signed file of the version that has
   the tag's number, with the add-on owner's token, from Mozilla's own host only.
   The entries of that file, except `META-INF/`, must be the rebuilt Firefox
-  build's entries, byte for byte. The install check, the package and the
-  release then run as in `release.yml`, from 1 shared workflow
+  build's entries, byte for byte, with 1 exception: Mozilla's signing drops the
+  final line feed of the root `manifest.json`, so that 1 entry may be the
+  rebuild's without it. Any other difference fails. The install check, the
+  package and the release then run as in `release.yml`, from 1 shared workflow
   (`release-pipeline.yml`) that receives no secret and refuses a tag that
   already has a release; a run ends pending only on an awaiting-review version.
   The workflows run 1 at a time for a tag.
