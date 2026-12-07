@@ -205,12 +205,15 @@ tab or a restarted worker resumes at the first step not done.
   not run, nothing is published, and the run's summary names the add-on and the
   version. `release-finish.yml`, run by hand on `main` with the tag as its
   input, finishes that release once Mozilla has signed the version. Its build
-  job holds no secret and refuses a tag that is not a `vX.Y.Z` tag, is off
-  `main`, or already has a release. Its fetch job holds the key, checks out no
+  job holds no secret and refuses a tag that is not a `vX.Y.Z` tag, whose
+  commit is not an ancestor of `origin/main`, or that already has a release. Its fetch job holds the key, checks out no
   code, submits nothing, and downloads the signed file of the version that has
-  the tag's number. Every entry of that file, except `META-INF/`, must equal the
-  rebuilt Firefox build's entry byte for byte. The install check, the package
-  and the release then run as in `release.yml`, from 1 shared definition.
+  the tag's number, with the add-on owner's token, from Mozilla's own host only.
+  The entries of that file, except `META-INF/`, must be the rebuilt Firefox
+  build's entries, byte for byte. The install check, the package and the
+  release then run as in `release.yml`, from 1 shared definition that receives
+  no secret. A run ends pending only on an observed awaiting-review version, and
+  the 2 workflows run 1 at a time for a tag.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
   (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to

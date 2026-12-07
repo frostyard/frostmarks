@@ -28,21 +28,30 @@
 
 - **A release waits 15 minutes for Mozilla, then ends pending.** If Mozilla
   has signed the version by then, the run goes on as before: the install check,
-  the package and the release. If the version still awaits approval, the
-  signing job ends without an error, the later jobs do not run, nothing is
-  published, and the run's summary names the add-on and the version number. Any
-  other signing failure still fails the run.
+  the package and the release. The run ends pending only when Mozilla's version
+  detail for this add-on and this version shows the file awaiting review. Then
+  the signing job ends without an error, the later jobs do not run, nothing is
+  published, and the run's summary names the add-on and the version number. A
+  missing or rejected version, an authentication or network error, and any
+  other state fail the run.
 - **A second workflow finishes a pending release.** `release-finish.yml` runs
   on `main` by hand, with the tag as its input. Its build job, with no secret,
   refuses a tag that is not a `vX.Y.Z` tag, whose commit is not an ancestor of
   `origin/main`, or that already has a GitHub release, and builds the tag's
-  commit. Its fetch job holds the key, checks out no code, and asks Mozilla's
-  API for the version whose number is the tag's number. It requires the version
-  to be unlisted and signed, and downloads the signed file. It submits nothing
-  and creates no version. A check requires every entry of the signed file,
-  except `META-INF/`, to equal the rebuilt Firefox build's entry byte for byte.
-  The install check, the package and the release then run as in `release.yml`,
-  from 1 shared definition.
+  commit with the pinned toolchain and the tag's version. Its fetch job holds
+  the key, checks out no code, and asks Mozilla's API for the version whose
+  number is the tag's number, with the add-on owner's token. It requires the
+  response to name the unlisted channel, that version and a signed file, and
+  downloads the file from Mozilla's own host, sending the credential nowhere
+  else. It checks the file against the digest in the response. It submits
+  nothing and creates no version. A check requires the entries of the signed
+  file, except `META-INF/`, to be the rebuilt Firefox build's entries, byte for
+  byte. The install check, the package and the release then run as in
+  `release.yml`, from 1 shared definition that receives no secret. The install
+  check in Firefox ESR stays mandatory.
+- **Both workflows run 1 at a time for a tag.** They share a concurrency
+  group, and the release job refuses to publish when the tag already has a
+  GitHub release.
 - **A pending tag is finished, not retagged.** The next version number is for
   the next change.
 
@@ -50,11 +59,16 @@
 
 - A release can take a day or more, and a person starts its second run once
   Mozilla has signed the version.
-- The repository gains a second job that holds the AMO key. The workflow checks
-  name both and fail on a third.
+- The repository gains a third job that holds the AMO key. The workflow checks
+  allow exactly these 3: the release's signing job, the finish workflow's
+  fetch job and the second job of `amo-validate.yml`. Each has 1 step that holds
+  the key, checks out no code and runs nothing from an artifact, and no secret
+  is passed to the shared workflow.
 - The finish run rebuilds the tag's commit, so the build has to reproduce the
-  submitted entries. If it does not, the comparison fails and the release does
-  not ship. The build is then fixed; the comparison is not loosened.
+  submitted entries. The 2 unsigned builds of `v0.3.0` and of its validation
+  differ only in the manifest's version, which supports this. If a rebuild does
+  not match, the comparison fails and the release does not ship. The build is
+  then fixed; the comparison is not loosened.
 - A version that Mozilla rejects ends the release: the tag stays, and the next
   version carries the fix.
 
