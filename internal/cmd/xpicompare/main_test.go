@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -22,24 +21,19 @@ func writeBuild(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func writeSigned(t *testing.T, path string, files map[string]string) {
+func writeEntries(t *testing.T, path string, pairs [][2]string) {
 	t.Helper()
 	handle, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(handle)
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		entry, err := archive.Create(name)
+	for _, pair := range pairs {
+		entry, err := archive.Create(pair[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := entry.Write([]byte(files[name])); err != nil {
+		if _, err := entry.Write([]byte(pair[1])); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,13 +62,22 @@ var rebuild = map[string]string{
 	"popup/popup.js": "console.log(2);\n",
 }
 
-func checkCase(t *testing.T, signed map[string]string) error {
+func check(t *testing.T, pairs [][2]string) error {
 	t.Helper()
 	dir := t.TempDir()
 	writeBuild(t, filepath.Join(dir, "build"), rebuild)
 	path := filepath.Join(dir, "signed.xpi")
-	writeSigned(t, path, signed)
+	writeEntries(t, path, pairs)
 	return run(path, filepath.Join(dir, "build"), &strings.Builder{})
+}
+
+func checkCase(t *testing.T, signed map[string]string) error {
+	t.Helper()
+	pairs := make([][2]string, 0, len(signed))
+	for name, body := range signed {
+		pairs = append(pairs, [2]string{name, body})
+	}
+	return check(t, pairs)
 }
 
 // TestXPICompareIgnoresOnlyMetaInf checks that the signature's own entries
@@ -101,6 +104,18 @@ func TestXPICompareRefusesAChangedEntry(t *testing.T) {
 func TestXPICompareRefusesAnExtraEntry(t *testing.T) {
 	if err := checkCase(t, signedPlus(map[string]string{"extra.js": "not in the rebuild\n"})); err == nil {
 		t.Fatal("an extra entry passes, and it must be refused")
+	}
+	if err := checkCase(t, signedPlus(map[string]string{"popup/": ""})); err == nil {
+		t.Fatal("a directory entry outside META-INF/ passes, and it must be refused")
+	}
+	pairs := [][2]string{
+		{"manifest.json", rebuild["manifest.json"]},
+		{"background.js", rebuild["background.js"]},
+		{"popup/popup.js", rebuild["popup/popup.js"]},
+		{"popup/popup.js", rebuild["popup/popup.js"]},
+	}
+	if err := check(t, pairs); err == nil {
+		t.Fatal("a duplicate entry passes, and it must be refused")
 	}
 }
 

@@ -198,29 +198,27 @@ app: `frostmarksd -lodge`, the web UI, the save page and the `.deb`.
   `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` as `WEB_EXT_API_KEY` and
   `WEB_EXT_API_SECRET` in its sign step alone, checks out no code and sends the
   Firefox build and its source to Mozilla's API. Signing waits 15 minutes: a
-  signed version goes on; an awaiting-review one ends with `state=pending`,
-  names the add-on and version in the summary, and publishes nothing; anything
-  else fails. The shared `.github/workflows/release-pipeline.yml` compares the
-  signed archive's entries except `META-INF/` with the build
-  (`internal/cmd/xpicompare`), installs the `.xpi` in Firefox ESR with
-  signatures required, and packages, attests and releases. `make deb` stages the
-  tree (`internal/cmd/stage`, which writes `extension/files.json`), builds
+  signed version goes on; an awaiting-review one ends `state=pending`, names the
+  add-on and version in the summary, and publishes nothing; anything else fails.
+  The shared `release-pipeline.yml` compares the signed archive with the build
+  (`internal/cmd/xpicompare`), installs it in Firefox ESR with signatures
+  required, and packages, attests and releases. `make deb` stages the tree
+  (`internal/cmd/stage`, which writes `extension/files.json`), builds
   `frostyard-frostmarks_<version>_amd64.deb` with the nFPM that `mise.toml`
   pins, and checks it (`internal/cmd/debcheck`). A signing that ends neither
   signed nor pending, a failed comparison or a failed install check stops the
   run before any package is built.
-- **A pending release is finished, not retagged.**
-  `.github/workflows/release-finish.yml` is a manual run on `main` with the tag.
-  Its secretless build job refuses a tag that is not `vX.Y.Z`, is not an
-  ancestor of `origin/main`, or already has a release, and rebuilds it with the
-  pinned toolchain. Its fetch job holds the key, runs no code or artifact
-  content, reads API v5 for the tag's version with the owner's JWT, requires the
-  unlisted channel, that version and a signed file, downloads it from Mozilla's
-  host over HTTPS with no redirect elsewhere, and checks the response's
-  SHA-256. It submits nothing. The shared pipeline runs as in `release.yml` and
-  its release job refuses a tag with a release. Both workflows use 1 concurrency
-  group per tag. The `go install` lines of `README.md` use `@latest`, the newest
-  tag.
+- **A pending release is finished, not retagged.** `release-finish.yml` is a
+  manual run on `main` with the tag. Its secretless build job refuses a tag that
+  is not `vX.Y.Z`, is not an ancestor of `origin/main`, or already has a
+  release, and rebuilds it with the pinned toolchain. Its fetch job holds the
+  key, runs no code or artifact content, reads API v5 for the tag's version with
+  the owner's JWT, requires the unlisted channel, that version and a normally
+  signed file, downloads it from Mozilla's host over HTTPS with no redirect, and
+  checks the response's SHA-256. It submits nothing. The shared pipeline runs as
+  in `release.yml` and its release job refuses a tag with a release. Both
+  workflows use 1 concurrency group per tag. The `go install` lines of
+  `README.md` use `@latest`, the newest tag.
 - The tags are the record of each release, so this file names no latest
   version. The newest 1 is the first line of
   `git ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v[0-9]*'`,

@@ -8,9 +8,9 @@
 # no code, runs nothing from the build's artifacts, and gets its tooling from
 # the secretless signer job and its source archive from the secretless build
 # job. Signing reads the AMO key only through the environment of its 1 sign
-# step, as WEB_EXT_API_KEY and WEB_EXT_API_SECRET. The step waits 15 minutes for
-# Mozilla: a signed version goes on to the shared pipeline, and an
-# awaiting-review version ends it with state=pending (docs/adr/0011).
+# step, as WEB_EXT_API_KEY and WEB_EXT_API_SECRET. It waits 15 minutes: a signed
+# version goes on to the shared pipeline, and an awaiting-review version ends
+# state=pending (docs/adr/0011).
 name: Release
 
 on:
@@ -128,10 +128,7 @@ jobs:
           retention-days: 7
 
   sign:
-    # The only job that holds the AMO key. It checks out no code and runs
-    # nothing from the build: it unpacks the lockfile's tooling, sends the
-    # unsigned build, and reads Mozilla's version detail if web-ext returned no
-    # signed file. A signed version goes on; an awaiting-review one ends pending.
+    # The only job that holds the AMO key: no checkout, no build content.
     name: Sign the Firefox build (unlisted)
     needs: [build, signer]
     runs-on: ubuntu-24.04
@@ -161,7 +158,6 @@ jobs:
           SIGNER_SHA256: ${{ needs.signer.outputs.signer-sha256 }}
         run: |
           set -eu
-          # The digest is the signer job's own output, hashed before unpacking.
           printf '%s' "$SIGNER_SHA256" | grep -Eqx '[0-9a-f]{64}' || { echo "the signer job published no digest"; exit 1; }
           actual="$(sha256sum signer/signer.tar.gz | cut -d' ' -f1)"
           test "$actual" = "$SIGNER_SHA256" || { echo "the signer archive does not match the digest the signer job published"; exit 1; }
@@ -184,10 +180,9 @@ jobs:
           test -f source/frostmarks-extension-source.tar.gz || { echo "the source archive is missing"; exit 1; }
           version="${TAG#v}"
           mkdir -p dist
-          # 15 minutes for Mozilla: web-ext polls to 14, the timeout ends it.
           status=0
-          timeout --signal=TERM 900 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
-            --channel unlisted --no-input --timeout 840000 \
+          timeout --signal=TERM 960 node "$RUNNER_TEMP/tools/node_modules/web-ext/bin/web-ext.js" sign \
+            --channel unlisted --no-input --timeout 900000 \
             --source-dir firefox --artifacts-dir dist \
             --upload-source-code source/frostmarks-extension-source.tar.gz || status=$?
           if [ "$status" -eq 0 ]; then
@@ -198,10 +193,8 @@ jobs:
             printf 'state=signed\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Pending only when this add-on's and version's file awaits review.
           echo "web-ext sign returned no signed file (status ${status}); reading Mozilla's version detail"
           detail="$RUNNER_TEMP/version.json"
-          # 1 fresh token for the version request.
           token() {
             python3 -I - <<'PY'
           import base64, hashlib, hmac, json, os, time, uuid
@@ -212,22 +205,19 @@ jobs:
           print((h + b"." + c + b"." + e(hmac.new(os.environ["WEB_EXT_API_SECRET"].encode(), h + b"." + c, hashlib.sha256).digest())).decode())
           PY
           }
-          curl -sS --fail-with-body -H "Authorization: JWT $(token)" \
+          curl -sS --fail-with-body --connect-timeout 10 --max-time 60 \
+            -H "Authorization: JWT $(token)" \
             "$API/addons/addon/${EXTENSION_ID}/versions/${version}/" -o "$detail" || {
               echo "Mozilla's version detail could not be read"; exit 1; }
           state="$(python3 -I - "$detail" "$version" <<'PY'
           import json, sys
-          try:
-              detail = json.load(open(sys.argv[1]))
-          except (OSError, ValueError):
-              sys.exit("Mozilla's version detail is not JSON")
+          try: detail = json.load(open(sys.argv[1]))
+          except (OSError, ValueError): sys.exit("Mozilla's version detail is not JSON")
           file = detail.get("file") if isinstance(detail, dict) else None
-          if not isinstance(file, dict):
-              sys.exit("Mozilla's version detail names no file")
-          if detail.get("channel") != "unlisted" or detail.get("version") != sys.argv[2]:
-              sys.exit("Mozilla's version detail is not this unlisted version")
-          if file.get("status") != "unreviewed":
-              sys.exit("Mozilla's file status is %r, not awaiting review" % (file.get("status"),))
+          if not isinstance(file, dict): sys.exit("Mozilla's version detail names no file")
+          if detail.get("channel") != "unlisted" or detail.get("version") != sys.argv[2]: sys.exit("not this unlisted version")
+          if file.get("status") == "public": sys.exit("signed meanwhile; finish the tag with release-finish.yml")
+          if file.get("status") != "unreviewed": sys.exit("status %r is not awaiting review" % (file.get("status"),))
           print("pending")
           PY
           )" || exit 1
@@ -252,11 +242,14 @@ jobs:
           retention-days: 7
 
   pipeline:
-    # The install check, the package and the release, from 1 definition shared
-    # with release-finish.yml. A pending signing publishes nothing.
     name: Publish the release
     needs: [sign]
     if: needs.sign.outputs.state == 'signed'
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-pipeline.yml
     with:
       tag: ${{ github.ref_name }}

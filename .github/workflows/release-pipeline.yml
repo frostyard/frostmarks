@@ -1,7 +1,4 @@
-# The release pipeline: the install check, the .deb and the release, from 1
-# definition for a tagged release and a release-finish run (docs/adr/0011). It
-# receives no secret; the signed .xpi arrives as an artifact, and the check job
-# compares its entries but META-INF/ with the rebuild (internal/cmd/xpicompare).
+# The release pipeline, for a tag and a release-finish run (docs/adr/0011).
 name: Release pipeline
 
 on:
@@ -16,14 +13,11 @@ permissions: {}
 
 env:
   EXTENSION_ID: "frostmarks@frostyard.invalid"
-  # Mozilla's ESR archive and the SHA-256 of the file this release installs.
   ESR_URL: "https://archive.mozilla.org/pub/firefox/releases/140.9.1esr/linux-x86_64/en-US/firefox-140.9.1esr.tar.xz"
   ESR_SHA256: "d48eed087fd24dcfbb2bfe8fbd897a6c917f6b0d253723f4e8b48ab925f99ad1"
 
 jobs:
   check:
-    # The signed archive goes into a normal Firefox ESR profile with signatures
-    # required, and the rebuilt Firefox build proves it is the tag's build.
     name: Install the signed add-on in Firefox ESR
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -31,7 +25,6 @@ jobs:
       contents: read
       actions: read
     steps:
-      # The run's commit: the tag, or main for a finish run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -50,7 +43,6 @@ jobs:
         run: |
           set -eu
           sha256sum -c dist/frostmarks-firefox.xpi.sha256
-          # Every entry but META-INF/ is the rebuild's, byte for byte.
           go run ./internal/cmd/xpicompare -signed dist/frostmarks-firefox.xpi -build rebuilt/firefox
       - name: Install Mozilla's pinned Firefox ESR
         run: |
@@ -173,7 +165,6 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -eu
-          # A 404 is the only answer that lets this job go on; any other fails.
           code="$(curl -sS -o /dev/null -w '%{http_code}' \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"

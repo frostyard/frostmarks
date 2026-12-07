@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"go.yaml.in/yaml/v3"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,14 +20,37 @@ import (
 	"testing"
 )
 
+func mustHold(t *testing.T, text string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text does not hold %q", want)
+		}
+	}
+}
+
+func mustLack(t *testing.T, texts []string, banned ...string) {
+	t.Helper()
+	for _, text := range texts {
+		for _, item := range banned {
+			if strings.Contains(text, item) {
+				t.Errorf("the text holds %q", item)
+			}
+		}
+	}
+}
+
 func TestOnlyAllowlistedJobsReadTheAMOSecrets(t *testing.T) {
 	var readers []string
 	for name := range workflows(t) {
 		for jobName, job := range jobs(t, name) {
+			where := name + "/" + jobName
+			if uses := get(job, "uses"); uses != nil && strings.Contains(uses.Value, "release-pipeline") && get(job, "secrets") != nil {
+				t.Errorf("%s passes secrets to the pipeline", where)
+			}
 			if !readsAMOSecret(job) {
 				continue
 			}
-			where := name + "/" + jobName
 			readers = append(readers, where)
 			steps := 0
 			for _, step := range get(job, "steps").Content {
@@ -45,26 +70,12 @@ func TestOnlyAllowlistedJobsReadTheAMOSecrets(t *testing.T) {
 	if want := []string{"amo-validate.yml/validate", "release-finish.yml/fetch", "release.yml/sign"}; !slices.Equal(readers, want) {
 		t.Errorf("the AMO secrets' readers are %v, want %v", readers, want)
 	}
-	for _, script := range runScripts(jobs(t, "release-finish.yml")["fetch"]) {
-		for _, banned := range []string{"web-ext", "unzip", "tar ", "node ", "npm ", "pnpm ", "make ", "go run", "cd dist"} {
-			if strings.Contains(script, banned) {
-				t.Errorf("the finish fetch job runs artifact content or tooling: %q", banned)
-			}
-		}
-	}
-	for name := range workflows(t) {
-		for jobName, job := range jobs(t, name) {
-			if uses := get(job, "uses"); uses != nil && strings.Contains(uses.Value, "release-pipeline") && get(job, "secrets") != nil {
-				t.Errorf("%s/%s passes secrets to the shared release pipeline", name, jobName)
-			}
-		}
-	}
+	mustLack(t, runScripts(jobs(t, "release-finish.yml")["fetch"]), "web-ext", "unzip", "tar ", "node ", "npm ", "pnpm ", "make ", "go run", "cd dist")
 	call := get(get(workflows(t)["release-pipeline.yml"], "on"), "workflow_call")
 	if call == nil || get(call, "secrets") != nil {
 		t.Error("the shared release pipeline is not a secretless reusable workflow")
 	}
 }
-
 func TestPendingSigningPublishesNothing(t *testing.T) {
 	sign := jobs(t, "release.yml")["sign"]
 	if got := get(get(sign, "outputs"), "state"); got == nil || got.Value != "${{ steps.sign.outputs.state }}" {
@@ -74,24 +85,14 @@ func TestPendingSigningPublishesNothing(t *testing.T) {
 	if got := get(step, "id"); got == nil || got.Value != "sign" {
 		t.Fatal("the sign step has no id sign")
 	}
-	for _, want := range []string{"state=signed", `printf 'state=%s\n'`, `print("pending")`, "- add-on:", "- version:"} {
-		if !strings.Contains(runOf(t, step), want) {
-			t.Errorf("the sign step does not hold %q", want)
-		}
-	}
+	mustHold(t, runOf(t, step), "state=signed", `printf 'state=%s\n'`, `print("pending")`, "- add-on:", "- version:")
 	if got := get(stepByName(t, sign, "Upload the signed file"), "if"); got == nil || got.Value != "steps.sign.outputs.state == 'signed'" {
 		t.Error("the signed file is uploaded without state signed")
 	}
 	if got := get(jobs(t, "release.yml")["pipeline"], "if"); got == nil || got.Value != "needs.sign.outputs.state == 'signed'" {
 		t.Error("the shared pipeline runs without state signed, so a pending signing can publish")
 	}
-	for _, name := range []string{"check", "package", "release"} {
-		if jobs(t, "release-pipeline.yml")[name] == nil {
-			t.Fatalf("release-pipeline.yml has no job %s", name)
-		}
-	}
 }
-
 func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
 	root := workflows(t)["release-finish.yml"]
 	dispatch := get(get(root, "on"), "workflow_dispatch")
@@ -102,27 +103,13 @@ func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
 		t.Error("release-finish.yml does not require the tag input")
 	}
 	for _, name := range []string{"build", "fetch", "pipeline"} {
-		job := jobs(t, "release-finish.yml")[name]
-		if job == nil {
-			t.Fatalf("release-finish.yml has no job %s", name)
-		}
-		if got := get(job, "if"); got == nil || !strings.Contains(got.Value, "refs/heads/main") {
+		if got := get(jobs(t, "release-finish.yml")[name], "if"); got == nil || !strings.Contains(got.Value, "refs/heads/main") {
 			t.Errorf("the %s job runs off main", name)
 		}
 	}
 	build := jobs(t, "release-finish.yml")["build"]
-	check := runOf(t, stepByName(t, build, "Check the dispatch and the tag's form"))
-	for _, want := range []string{"refs/heads/main", `^v[0-9]+\.[0-9]+\.[0-9]+$`, `"${TAG#v}"`} {
-		if !strings.Contains(check, want) {
-			t.Errorf("the tag check does not hold %q", want)
-		}
-	}
-	refuse := runOf(t, stepByName(t, build, "Refuse a tag that is not on origin/main or already has a release"))
-	for _, want := range []string{"git merge-base --is-ancestor", "origin/main", "releases/tags", "404", "exit 1"} {
-		if !strings.Contains(refuse, want) {
-			t.Errorf("the refusal does not hold %q", want)
-		}
-	}
+	mustHold(t, runOf(t, stepByName(t, build, "Check the dispatch and the tag's form")), "refs/heads/main", `^v[0-9]+\.[0-9]+\.[0-9]+$`, `"${TAG#v}"`)
+	mustHold(t, runOf(t, stepByName(t, build, "Refuse a tag that is not on origin/main or already has a release")), "git merge-base --is-ancestor", "origin/main", "releases/tags", "404", "exit 1")
 	var ref string
 	for _, step := range get(build, "steps").Content {
 		if with := get(step, "with"); with != nil && get(with, "ref") != nil {
@@ -140,25 +127,14 @@ func TestFinishRunsOnlyOnMainWithATag(t *testing.T) {
 		t.Error("the shared pipeline does not receive the tag")
 	}
 }
-
 func TestFinishSubmitsNothing(t *testing.T) {
-	for jobName, job := range jobs(t, "release-finish.yml") {
-		for _, script := range runScripts(job) {
-			for _, banned := range []string{"web-ext", "addons/upload", "-X POST", "--request POST", " -F ", "curl -F"} {
-				if strings.Contains(script, banned) {
-					t.Errorf("release-finish.yml/%s submits or signs something: %q", jobName, banned)
-				}
-			}
-		}
+	var scripts []string
+	for _, job := range jobs(t, "release-finish.yml") {
+		scripts = append(scripts, runScripts(job)...)
 	}
-	script := runOf(t, stepByName(t, jobs(t, "release-finish.yml")["fetch"], "Fetch the signed version"))
-	for _, want := range []string{"versions/${VERSION}/", "sha256sum", `"$actual" = "$digest"`} {
-		if !strings.Contains(script, want) {
-			t.Errorf("the fetch step does not hold %q", want)
-		}
-	}
+	mustLack(t, scripts, "web-ext", "addons/upload", "-X POST", "--request POST", " -F ", "curl -F")
+	mustHold(t, runOf(t, stepByName(t, jobs(t, "release-finish.yml")["fetch"], "Fetch the signed version")), "versions/${VERSION}/", "sha256sum", `"$actual" = "$digest"`)
 }
-
 func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 	for name, want := range map[string]string{
 		"release.yml":        "release-${{ github.ref_name }}",
@@ -173,12 +149,7 @@ func TestWorkflowsShareATagGroupAndPublishOnce(t *testing.T) {
 		}
 	}
 	release := jobs(t, "release-pipeline.yml")["release"]
-	script := runOf(t, stepByName(t, release, "Refuse a tag that already has a release"))
-	for _, want := range []string{"releases/tags", "404", "200", "exit 1"} {
-		if !strings.Contains(script, want) {
-			t.Errorf("the release job does not refuse an existing release: %q", want)
-		}
-	}
+	mustHold(t, runOf(t, stepByName(t, release, "Refuse a tag that already has a release")), "releases/tags", "404", "200", "exit 1")
 	if !scriptHolds(runScripts(release), "--verify-tag") {
 		t.Error("the release job creates a release for a tag that is not there")
 	}
@@ -195,16 +166,15 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := &fixture{t: t, dir: dir, runner: filepath.Join(dir, "runner"), workspace: filepath.Join(dir, "workspace"), env: map[string]string{}}
+	f := &fixture{t: t, dir: dir, runner: filepath.Join(dir, "runner"), workspace: filepath.Join(dir, "workspace"), env: map[string]string{
+		"RUNNER_TEMP": filepath.Join(dir, "runner"), "GITHUB_WORKSPACE": filepath.Join(dir, "workspace"),
+		"GITHUB_OUTPUT": filepath.Join(dir, "output"), "GITHUB_STEP_SUMMARY": filepath.Join(dir, "summary"),
+	}}
 	for _, path := range []string{f.runner, f.workspace, filepath.Join(f.workspace, "dist")} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.env["RUNNER_TEMP"] = f.runner
-	f.env["GITHUB_WORKSPACE"] = f.workspace
-	f.env["GITHUB_OUTPUT"] = filepath.Join(dir, "output")
-	f.env["GITHUB_STEP_SUMMARY"] = filepath.Join(dir, "summary")
 	for _, path := range []string{f.env["GITHUB_OUTPUT"], f.env["GITHUB_STEP_SUMMARY"]} {
 		if err := os.WriteFile(path, nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -251,7 +221,7 @@ func fakeWebExt(t *testing.T, dir string) string {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\nif [ \"${FAKE_WEB_EXT}\" = signed ]; then\n  mkdir -p dist\n  printf 'signed xpi\\n' > dist/frostmarks-0.3.0.xpi\n  exit 0\nfi\nexit 1\n"
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"${FAKE_ARGS_FILE}\"\nif [ \"${FAKE_WEB_EXT}\" = signed ]; then\n  mkdir -p dist\n  printf 'signed xpi\\n' > dist/frostmarks-0.3.0.xpi\n  exit 0\nfi\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(bin, "node"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -259,10 +229,15 @@ func fakeWebExt(t *testing.T, dir string) string {
 }
 
 func versionDetail(channel, version, status, digest, url string) string {
-	body, err := json.Marshal(map[string]any{
-		"id": 1, "channel": channel, "version": version,
-		"file": map[string]any{"id": 2, "status": status, "hash": digest, "url": url},
-	})
+	return versionDetailWith(channel, version, status, digest, url, false)
+}
+
+func versionDetailWith(channel, version, status, digest, url string, mozillaSigned any) string {
+	file := map[string]any{"id": 2, "status": status, "hash": digest, "url": url}
+	if mozillaSigned != nil {
+		file["is_mozilla_signed_extension"] = mozillaSigned
+	}
+	body, err := json.Marshal(map[string]any{"id": 1, "channel": channel, "version": version, "file": file})
 	if err != nil {
 		panic(err)
 	}
@@ -287,6 +262,7 @@ func runSign(t *testing.T, webExt, apiURL string, handler http.HandlerFunc) (f *
 	}
 	f.env["PATH"] = fakeWebExt(t, f.dir) + ":" + os.Getenv("PATH")
 	f.env["FAKE_WEB_EXT"] = webExt
+	f.env["FAKE_ARGS_FILE"] = filepath.Join(f.dir, "args")
 	f.env["WEB_EXT_API_KEY"] = "issuer"
 	f.env["WEB_EXT_API_SECRET"] = "secret"
 	f.env["EXTENSION_ID"] = "frostmarks@frostyard.invalid"
@@ -297,6 +273,7 @@ func runSign(t *testing.T, webExt, apiURL string, handler http.HandlerFunc) (f *
 }
 
 func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
+	mustHold(t, runOf(t, stepByName(t, jobs(t, "release.yml")["sign"], "Sign")), "timeout --signal=TERM 960", "--timeout 900000", "--max-time 60")
 	answer := func(channel, version, status string) http.HandlerFunc {
 		body := versionDetail(channel, version, status, digestOf([]byte("xpi")), "https://addons.mozilla.org/firefox/downloads/file/1/f.xpi")
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +299,8 @@ func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
 		{name: "an unknown status", webExt: "failed", body: answer("unlisted", "0.3.0", "disabled")},
 		{name: "a missing version", webExt: "failed", body: func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }},
 		{name: "401", webExt: "failed", body: fail(http.StatusUnauthorized)},
+		{name: "403", webExt: "failed", body: fail(http.StatusForbidden)},
+		{name: "signed at the detail boundary", webExt: "failed", body: answer("unlisted", "0.3.0", "public")},
 		{name: "malformed JSON", webExt: "failed", body: func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{") }},
 		{name: "a network error", webExt: "failed", api: "http://127.0.0.1:1/api/v5"},
 	}
@@ -341,11 +320,10 @@ func TestSigningEndsPendingOnlyOnAnAwaitingReviewVersion(t *testing.T) {
 				t.Errorf("the state is %q, want %q", got, test.state)
 			}
 			if test.state == "pending" {
-				for _, want := range []string{"frostmarks@frostyard.invalid", "0.3.0"} {
-					if !strings.Contains(f.read("summary"), want) {
-						t.Errorf("the pending summary does not name %q", want)
-					}
-				}
+				mustHold(t, f.read("summary"), "frostmarks@frostyard.invalid", "0.3.0")
+			}
+			if test.state == "signed" {
+				mustHold(t, f.read("args"), "\nsign\n", "\n--channel\n", "\nunlisted\n", "\n--no-input\n", "\n--timeout\n", "\n900000\n", "\n--source-dir\n", "\nfirefox\n", "\n--artifacts-dir\n", "\ndist\n", "\n--upload-source-code\n")
 			}
 		})
 	}
@@ -399,7 +377,13 @@ func runFetch(t *testing.T, api *fetchAPI) (f *fixture, out string, err error) {
 func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 	body := []byte("signed xpi\n")
 	good := digestOf(body)
-	serveFile := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }
+	serveFile := func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "JWT ") {
+			http.Error(w, "the file request carries no JWT", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write(body)
+	}
 	same := func(r *http.Request) string { return "https://" + r.Host + "/file.xpi" }
 	detail := func(channel, version, status, digest string) func(*http.Request) string {
 		return func(r *http.Request) string { return versionDetail(channel, version, status, digest, same(r)) }
@@ -412,6 +396,12 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 		{name: "a version mismatch", detail: detail("unlisted", "0.3.1", "public", good)},
 		{name: "an unsigned file", detail: detail("unlisted", "0.3.0", "unreviewed", good)},
 		{name: "a digest mismatch", detail: detail("unlisted", "0.3.0", "public", digestOf([]byte("other")))},
+		{name: "a privileged-signed file", detail: func(r *http.Request) string {
+			return versionDetailWith("unlisted", "0.3.0", "public", good, same(r), true)
+		}},
+		{name: "no signing evidence", detail: func(r *http.Request) string {
+			return versionDetailWith("unlisted", "0.3.0", "public", good, same(r), nil)
+		}},
 	}
 	t.Run("a signed version", func(t *testing.T) {
 		api := newFetchAPI(t, detail("unlisted", "0.3.0", "public", good), serveFile)
@@ -427,7 +417,7 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 		}
 		api.mu.Lock()
 		defer api.mu.Unlock()
-		if !strings.HasPrefix(api.auth["detail"], "JWT ") || api.auth["file"] != "" {
+		if !strings.HasPrefix(api.auth["detail"], "JWT ") || !strings.HasPrefix(api.auth["file"], "JWT ") {
 			t.Errorf("the credential went to %q and the file host got %q", api.auth["detail"], api.auth["file"])
 		}
 	})
@@ -455,17 +445,39 @@ func TestFinishFetchSendsTheCredentialOnlyToAMO(t *testing.T) {
 			t.Errorf("the other origin is contacted %d times", got)
 		}
 	})
-	t.Run("a file on another origin", func(t *testing.T) {
-		api := newFetchAPI(t, func(r *http.Request) string {
-			return versionDetail("unlisted", "0.3.0", "public", good, "https://example.com/file.xpi")
-		}, serveFile)
-		if _, out, err := runFetch(t, api); err == nil {
-			t.Fatalf("a file on another origin passes\n%s", out)
-		}
-	})
 }
-
 func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
+	levels := map[string]int{"read": 1, "write": 2}
+	perms := func(job *yaml.Node) map[string]string {
+		out := map[string]string{}
+		if node := get(job, "permissions"); node != nil {
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				out[node.Content[i].Value] = node.Content[i+1].Value
+			}
+		}
+		return out
+	}
+	narrow := map[string]map[string]string{
+		"check":   {"contents": "read", "actions": "read"},
+		"package": {"contents": "read"},
+		"release": {"contents": "write", "actions": "read", "id-token": "write", "attestations": "write"},
+	}
+	callee := jobs(t, "release-pipeline.yml")
+	for name, want := range narrow {
+		if got := perms(callee[name]); !maps.Equal(got, want) {
+			t.Errorf("%s's permissions are %v, want %v", name, got, want)
+		}
+	}
+	for _, name := range []string{"release.yml", "release-finish.yml"} {
+		ceiling := perms(jobs(t, name)["pipeline"])
+		for jobName, want := range narrow {
+			for key, level := range want {
+				if levels[ceiling[key]] < levels[level] {
+					t.Errorf("%s's call job grants no %s for release-pipeline.yml/%s", name, key, jobName)
+				}
+			}
+		}
+	}
 	pipeline := jobs(t, "release-finish.yml")["pipeline"]
 	if got := get(pipeline, "uses"); got == nil || got.Value != "./.github/workflows/release-pipeline.yml" {
 		t.Fatal("the finish workflow does not reach the shared pipeline")
@@ -473,11 +485,10 @@ func TestSignedVersionReachesTheSharedPipeline(t *testing.T) {
 	if names := needsOf(t, pipeline); !slices.Equal(names, []string{"build", "fetch"}) {
 		t.Errorf("the pipeline job needs %v, want build and fetch", names)
 	}
-	chain := jobs(t, "release-pipeline.yml")
-	if names := needsOf(t, chain["package"]); !slices.Equal(names, []string{"check"}) {
+	if names := needsOf(t, callee["package"]); !slices.Equal(names, []string{"check"}) {
 		t.Errorf("the package job needs %v, want check", names)
 	}
-	if names := needsOf(t, chain["release"]); !slices.Equal(names, []string{"package"}) {
+	if names := needsOf(t, callee["release"]); !slices.Equal(names, []string{"package"}) {
 		t.Errorf("the release job needs %v, want package", names)
 	}
 }

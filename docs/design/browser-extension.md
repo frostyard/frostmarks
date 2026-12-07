@@ -212,9 +212,9 @@ tab or a restarted worker resumes at the first step not done.
   The entries of that file, except `META-INF/`, must be the rebuilt Firefox
   build's entries, byte for byte. The install check, the package and the
   release then run as in `release.yml`, from 1 shared workflow
-  (`release-pipeline.yml`) that receives no secret and whose release job refuses
-  a tag that already has a release. A run ends pending only on an observed
-  awaiting-review version, and the 2 workflows run 1 at a time for a tag.
+  (`release-pipeline.yml`) that receives no secret and refuses a tag that
+  already has a release. A run ends pending only on an observed awaiting-review
+  version, and the 2 workflows run 1 at a time for a tag.
 - A pull request lints the unsigned build (`web-ext lint --self-hosted`), in
   `make extension-lint` and so in `make ci`, with no secret. A manual workflow
   (`amo-validate.yml`, a commit SHA as its input) uploads 1 commit's archive to

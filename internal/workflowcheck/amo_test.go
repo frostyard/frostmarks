@@ -474,10 +474,14 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
-// TestAMOSecretIsReadInOneStep checks the 3 jobs that read the key.
+// TestAMOSecretIsReadInOneStep checks where the AMO key is read: 1 step of the
+// validation, and 1 step of the release's signing job, which maps Mozilla's 2
+// secret names to the names web-ext reads.
 func TestAMOSecretIsReadInOneStep(t *testing.T) {
 	type reader struct {
+		// where is the workflow and the job.
 		where string
+		// names are the environment names the step gives the key.
 		names []string
 	}
 	var readers []reader
@@ -660,8 +664,8 @@ func TestReleaseSigningPrecedesPackaging(t *testing.T) {
 	if !scriptHolds(runScripts(sign), "timeout") || !scriptHolds(runScripts(sign), "web-ext sign") {
 		t.Error("the signing job runs no timed web-ext sign")
 	}
-	if !scriptHolds(runScripts(sign), "timeout --signal=TERM 900") {
-		t.Error("the signing job does not wait 15 minutes for Mozilla")
+	if !scriptHolds(runScripts(sign), "timeout --signal=TERM 960") || !scriptHolds(runScripts(sign), "--timeout 900000") {
+		t.Error("the signing job does not give Mozilla the full 15 minutes")
 	}
 	if got := get(pipeline, "uses"); got == nil || got.Value != "./.github/workflows/release-pipeline.yml" {
 		t.Fatalf("release.yml's pipeline job uses %v, want the shared release pipeline", got)

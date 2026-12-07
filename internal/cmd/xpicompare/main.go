@@ -1,7 +1,6 @@
 // Command xpicompare checks the signed Firefox archive against the rebuild of
-// the tag (docs/adr/0011). Every entry except META-INF/ must be the rebuild's,
-// byte for byte, with no entry missing or extra; the signature's own entries are
-// the only ones allowed to differ.
+// the tag (docs/adr/0011): every entry except META-INF/ must be the rebuild's,
+// byte for byte, with no entry missing or extra.
 //
 //	go run ./internal/cmd/xpicompare -signed dist/frostmarks-firefox.xpi -build build/extension/firefox
 package main
@@ -69,8 +68,14 @@ func signedEntries(path string) (map[string][]byte, error) {
 	defer archive.Close()
 	out := map[string][]byte{}
 	for _, entry := range archive.File {
-		if entry.Name == signatureDir || strings.HasPrefix(entry.Name, signatureDir) || entry.FileInfo().IsDir() {
+		if strings.HasPrefix(entry.Name, signatureDir) {
 			continue
+		}
+		if entry.FileInfo().IsDir() {
+			return nil, fmt.Errorf("%s holds the directory entry %q", path, entry.Name)
+		}
+		if _, seen := out[entry.Name]; seen {
+			return nil, fmt.Errorf("%s holds %q twice", path, entry.Name)
 		}
 		handle, err := entry.Open()
 		if err != nil {
