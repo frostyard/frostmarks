@@ -53,6 +53,16 @@
       "why": "release-and-publication: publication, the tag that builds and publishes a release"
     },
     {
+      "glob": ".github/workflows/release-finish.yml",
+      "level": "L1",
+      "why": "release-and-publication: publication, the workflow that finishes a pending tag after Mozilla's review"
+    },
+    {
+      "glob": ".github/workflows/release-pipeline.yml",
+      "level": "L1",
+      "why": "release-and-publication: publication, the shared install check, package and release of a tag"
+    },
+    {
       "glob": ".svu.yml",
       "level": "L1",
       "why": "release-and-publication: publication, the version the next tag carries"
@@ -76,6 +86,11 @@
       "glob": "internal/cmd/debcheck/**",
       "level": "L1",
       "why": "release-and-publication: publication, the check that the built package writes only /usr and runs no script"
+    },
+    {
+      "glob": "internal/cmd/xpicompare/**",
+      "level": "L1",
+      "why": "release-and-publication: publication, the check that a signed release file is the tag's build"
     },
     {
       "glob": "proto/frostyard/frostmarks/v1/marks.proto",
