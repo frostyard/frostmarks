@@ -46,7 +46,9 @@
   else. It checks the file against the digest in the response. It submits
   nothing and creates no version. A check requires the entries of the signed
   file, except `META-INF/`, to be the rebuilt Firefox build's entries, byte for
-  byte. The install check, the package and the release then run as in
+  byte, with 1 exception: Mozilla's signing removes the final line feed of the
+  root `manifest.json`, so that entry may be the rebuilt one without its final
+  line feed, and nothing else. The install check, the package and the release then run as in
   `release.yml`, from 1 shared definition that receives no secret. The install
   check in Firefox ESR stays mandatory.
 - **Both workflows run 1 at a time for a tag.** They share a concurrency
@@ -72,7 +74,12 @@
   submitted entries. The 2 unsigned builds of `v0.3.0` and of its validation
   differ only in the manifest's version, which supports this. If a rebuild does
   not match, the comparison fails and the release does not ship. The build is
-  then fixed; the comparison is not loosened.
+  then fixed; the comparison is not loosened for a rebuild difference.
+- Mozilla's signing changes 1 byte of the payload: it drops the final line
+  feed of `manifest.json` (signed `v0.3.0`, 2026-12-07, finish run
+  47912603317, whose rebuild matched the unsigned release build byte for
+  byte). The comparison allows exactly that change, for that entry. Any other
+  change Mozilla makes fails the comparison, and needs its own decision.
 - A version that Mozilla rejects ends the release: the tag stays, and the next
   version carries the fix.
 
@@ -86,6 +93,11 @@
 - **Download the signed file by hand.** The release would no longer use the
   file its own signing step returned, and nothing would check it against the
   tag's build.
+- **Compare `manifest.json` as parsed JSON.** It would accept any change of
+  whitespace, key order or number format, where Mozilla made 1.
+- **Build `manifest.json` with no final line feed.** It cannot finish a tag
+  already built with one, since the rebuild uses the tag's source, and it
+  would break again if Mozilla's handling changed.
 
 ## References
 

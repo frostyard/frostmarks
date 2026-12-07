@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-07",
+  "scope": "docs/plans/0002-browser-extension.md P3-S2 comparison contract",
+  "correction": "A comparison of a signed file with its rebuild must allow for changes the signer makes: Mozilla drops the final line feed of manifest.json, so the contract names that exact change and tests that nothing else passes.",
+  "evidence": "frostyard/frostmarks#66; finish run 47912603317 job 146954145277 failed at the comparison while the rebuild matched the unsigned release build byte for byte",
+  "promoted_to": "docs/adr/0011-finish-a-release-after-mozillas-review.md"
+}
