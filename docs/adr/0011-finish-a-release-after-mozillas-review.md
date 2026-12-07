@@ -62,8 +62,12 @@
 - The repository gains a third job that holds the AMO key. The workflow checks
   allow exactly these 3: the release's signing job, the finish workflow's
   fetch job and the second job of `amo-validate.yml`. Each has 1 step that holds
-  the key, checks out no code and runs nothing from an artifact, and no secret
-  is passed to the shared workflow.
+  the key and checks out no code, and no secret is passed to the shared
+  workflow. No secret job runs the extension's build, its source or a payload
+  from Mozilla. The release's signing job keeps its 1 exception: the pinned
+  `web-ext` of the secretless signer job, after its digest is checked, which
+  the existing signer guards require. The finish fetch job and the validation
+  job run no artifact content at all.
 - The finish run rebuilds the tag's commit, so the build has to reproduce the
   submitted entries. The 2 unsigned builds of `v0.3.0` and of its validation
   differ only in the manifest's version, which supports this. If a rebuild does
