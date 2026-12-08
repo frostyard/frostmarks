@@ -30,7 +30,7 @@ which ADR-0008 already rejected for the browser).
 **`web/` uses `@frostyard/frostui`, the suite's `suite/web` package, in
 place of `@frostyard/lodge-ui`**, and keeps `@frostyard/lodge-client` as the
 lodge frame protocol. This ADR records the migration executed on 2026-12-04
-(issue #52, PR #51, commit 48d5a83), and supersedes ADR-0008. It adds no new
+(PR #51, commit 48d5a83), and supersedes ADR-0008. It adds no new
 runtime decision: the only runtime change is which package the look comes
 from.
 
@@ -50,15 +50,16 @@ canonical URL; and the bookmarklet link set through the DOM.
 ## Consequences
 
 - The look and the later desktop controls come from one package and one tag
-  series: a look update is a deliberate re-pin of `web/package.json` to a
-  newer `suite/v*` tag, and `make web-css-check` guards the emitted CSS.
+  series: a look update is a deliberate re-pin of `web/package.json` and its
+  lockfile to a newer `suite/v*` tag, and `make web-css-check` guards the
+  emitted CSS.
 - The name `@frostyard/frostui` in `web/package.json` means the suite's web
   package, not the Go/MyGo kit; the browser still runs no WebAssembly UI.
-- The migration re-pinned only: the built CSS was byte-identical to the
-  base's, content hash included (commit 48d5a83), so no pixels moved.
-- While lodge keeps its `ui/` for the apps that have not re-pinned, a
-  rollback is pinning `ui/v0.7.0` again; after lodge's last release, the
-  suite package is the only home of the look.
+- The switch moved the pin, the frozen lockfile, and the TypeScript, CSS and
+  `@source` imports together (commit 48d5a83). That commit reports the built
+  CSS byte-identical to the base's, content hash included.
+- lodge's `ui/` takes no change but its last release; after that release,
+  the suite package is the only home of the look.
 
 ## Alternatives considered
 
@@ -75,5 +76,4 @@ canonical URL; and the bookmarklet link set through the DOM.
 - Supersedes: [ADR-0008](0008-build-the-web-ui-with-react-and-lodge-ui.md)
 - Builds on: [ADR-0004](0004-serve-the-api-over-connect-on-a-private-socket.md), [ADR-0007](0007-run-on-lodge-from-a-hand-installed-deb.md)
 - Built in: [plan 0001, phase 2](../plans/0001-roadmap.md#phase-2--the-lodge-app-and-the-pilot)
-- lodge app contract: [specs/lodge-app.md](../specs/lodge-app.md)
 - Upstream: [frostui ADR-0015](https://github.com/frostyard/frostui/blob/main/docs/adr/0015-one-suite-kit-for-wails-apps-with-the-web-look.md), [frostui ADR-0016](https://github.com/frostyard/frostui/blob/main/docs/adr/0016-the-suite-draws-the-web-looks-palette.md), [lodge ADR-0018](https://github.com/frostyard/lodge/blob/main/docs/adr/0018-a-ui-package-beside-the-client.md), [lodge ADR-0027](https://github.com/frostyard/lodge/blob/main/docs/adr/0027-the-ui-package-moves-to-frostui.md)
