@@ -24,6 +24,7 @@ Docs are split by the question they answer:
 - [0009 — Serve the Connect route with hearth's connectserver](adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
 - [0010 — Save from a browser extension that signs in through lodge](adr/0010-save-from-a-browser-extension-that-signs-in-through-lodge.md)
 - [0011 — Finish a release after Mozilla's review](adr/0011-finish-a-release-after-mozillas-review.md)
+- [0012 — Use the FrostUI suite web package](adr/0012-use-the-frostui-suite-web-package.md)
 
 ### Org-wide decisions
 

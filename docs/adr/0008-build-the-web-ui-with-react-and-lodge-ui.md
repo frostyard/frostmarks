@@ -1,6 +1,6 @@
 # 0008 — Build the web UI with React and lodge-ui
 
-- **Status:** Accepted
+- **Status:** Superseded by [0012](0012-use-the-frostui-suite-web-package.md)
 - **Date:** 2026-11-16
 
 ## Context

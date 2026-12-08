@@ -3,7 +3,8 @@
 Living document. Rationale: [ADR-0004](../adr/0004-serve-the-api-over-connect-on-a-private-socket.md),
 [ADR-0006](../adr/0006-store-bookmarks-in-sqlite-with-full-text-search.md),
 [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md),
-[ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md).
+[ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md),
+[ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md).
 Contracts: [specs/api.md](../specs/api.md), [specs/cli.md](../specs/cli.md),
 [specs/lodge-app.md](../specs/lodge-app.md).
 
@@ -118,7 +119,7 @@ agent ───OAuth────▶  └──── /gateway/mcp (marks_*)   �
 `web/` is a React app with the FrostUI suite's web package
 `@frostyard/frostui` (from `suite/v*`) and the lodge frame protocol from
 `@frostyard/lodge-client`
-([ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)). It calls
+([ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md)). It calls
 the API with a Connect client that `protoc-gen-es` generates into `web/src/gen/`,
 over `/app/marks/connect/`, where lodge gives the signed-in person every
 capability on the root folder. Its routes are `/` (a folder's bookmarks, and a
@@ -179,7 +180,7 @@ API.
 
 ## References
 
-- Rationale: [ADR-0004](../adr/0004-serve-the-api-over-connect-on-a-private-socket.md), [ADR-0006](../adr/0006-store-bookmarks-in-sqlite-with-full-text-search.md), [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md), [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md), [ADR-0009](../adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
+- Rationale: [ADR-0004](../adr/0004-serve-the-api-over-connect-on-a-private-socket.md), [ADR-0006](../adr/0006-store-bookmarks-in-sqlite-with-full-text-search.md), [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md), [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md), [ADR-0009](../adr/0009-serve-the-connect-route-with-hearths-connectserver.md), [ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md)
 - Contracts: [specs/api.md](../specs/api.md), [specs/cli.md](../specs/cli.md), [specs/lodge-app.md](../specs/lodge-app.md)
 - Built in: [plan 0001, phase 1 and phase 2](../plans/0001-roadmap.md)
 - The toolkit: [frostyard/core ADR-0085](https://github.com/frostyard/core/blob/main/docs/adr/0085-build-new-first-party-apps-on-hearth-with-lodge-as-their-hub.md), [hearth](https://github.com/frostyard/hearth)
