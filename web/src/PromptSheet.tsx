@@ -3,9 +3,9 @@
 
 import { Sheet } from "@frostyard/frostui/react";
 import { type FormEvent, useState } from "react";
-import { errorText } from "./api";
 import { TextField } from "./fields";
 import { BUTTON, PRIMARY } from "./ui";
+import { useSheetSubmit } from "./useSheetSubmit";
 
 /** PromptSheet is a sheet with 1 text field and the submit button. */
 export function PromptSheet({
@@ -27,27 +27,12 @@ export function PromptSheet({
   onClose: () => void;
 }) {
   const [text, setText] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  /** run sends the text, and closes the sheet when the call succeeds. */
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(text.trim());
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { error, busy, run } = useSheetSubmit(onClose);
 
   /** submit runs the call and keeps the page. */
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void run();
+    void run(() => onSubmit(text.trim()));
   };
 
   return (

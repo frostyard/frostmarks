@@ -2,9 +2,8 @@
 // the change failed while it stays open.
 
 import { Sheet } from "@frostyard/frostui/react";
-import { useState } from "react";
-import { errorText } from "./api";
 import { BUTTON, PRIMARY } from "./ui";
+import { useSheetSubmit } from "./useSheetSubmit";
 
 /** ConfirmSheet is a sheet with 1 sentence and the confirm button. */
 export function ConfirmSheet({
@@ -21,22 +20,7 @@ export function ConfirmSheet({
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  /** run makes the change, and closes the sheet when it succeeds. */
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onConfirm();
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { error, busy, run } = useSheetSubmit(onClose);
 
   return (
     <Sheet title={title} role="alertdialog" onClose={onClose}>
@@ -55,7 +39,7 @@ export function ConfirmSheet({
           className={PRIMARY}
           disabled={busy}
           onClick={() => {
-            void run();
+            void run(onConfirm);
           }}
         >
           {confirmLabel}
