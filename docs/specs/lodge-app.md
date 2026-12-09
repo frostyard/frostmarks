@@ -212,7 +212,7 @@ origin in place of `LODGE`, as a link to drag to the browser's bookmarks.
 
 ## References
 
-- Rationale: [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md), [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md), [ADR-0004](../adr/0004-serve-the-api-over-connect-on-a-private-socket.md), [ADR-0009](../adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
+- Rationale: [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md), [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md), [ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md), [ADR-0004](../adr/0004-serve-the-api-over-connect-on-a-private-socket.md), [ADR-0009](../adr/0009-serve-the-connect-route-with-hearths-connectserver.md)
 - Context: [design/overview.md](../design/overview.md)
 - Related: [api.md](api.md), [cli.md](cli.md)
 - Built in: [plan 0001, phase 2](../plans/0001-roadmap.md#phase-2--the-lodge-app-and-the-pilot)

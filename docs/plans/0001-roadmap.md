@@ -36,6 +36,9 @@ repository as a product, or retires the work. Its exit criteria are the pilot's
 - **Built (2026-11-16):** the web UI at `/app/marks/`, React with lodge's UI
   package and a Connect client generated from the proto, which lodge serves
   from disk ([ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)).
+  The UI package has since moved to frostui's suite web package
+  ([ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md)); the current
+  stack is in [design/overview.md](../design/overview.md).
 - **Built:** the save page `/app/marks/save?url=&title=`, which the bookmarklet
   opens through the shell's canonical URL `/marks/save`, so that 1 click stores
   a bookmark ([specs/lodge-app.md](../specs/lodge-app.md#the-save-page)).
@@ -115,6 +118,7 @@ repository as a product, or retires the work. Its exit criteria are the pilot's
   [ADR-0005](../adr/0005-run-the-repository-gate-in-go.md),
   [ADR-0006](../adr/0006-store-bookmarks-in-sqlite-with-full-text-search.md),
   [ADR-0007](../adr/0007-run-on-lodge-from-a-hand-installed-deb.md),
-  [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md)
+  [ADR-0008](../adr/0008-build-the-web-ui-with-react-and-lodge-ui.md),
+  [ADR-0012](../adr/0012-use-the-frostui-suite-web-package.md)
 - Builds on: [frostyard/core ADR-0085](https://github.com/frostyard/core/blob/main/docs/adr/0085-build-new-first-party-apps-on-hearth-with-lodge-as-their-hub.md),
   [frostyard/core Plan 0002](https://github.com/frostyard/core/blob/main/docs/plans/0002-org-portfolio-roadmap.md#incubating-repositories)
