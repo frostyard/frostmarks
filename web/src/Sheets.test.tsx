@@ -3,7 +3,7 @@
 // sheet.
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmSheet } from "./ConfirmSheet";
@@ -150,7 +150,7 @@ describe("PromptSheet", () => {
 
     const field = screen.getByLabelText("Folder path");
     await user.clear(field);
-    await user.type(field, "/work/later  ");
+    await user.type(field, "  /work/later  ");
     const button = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
     expect(button.getAttribute("type")).toBe("submit");
     await user.click(button);
@@ -158,6 +158,30 @@ describe("PromptSheet", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith("/work/later");
     expect(button.disabled).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      gate.resolve();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the form's native submit event", async () => {
+    const gate = deferred<void>();
+    const onSubmit = vi.fn(() => gate.promise);
+    const onClose = vi.fn();
+    renderPrompt("/work/", onSubmit, onClose);
+    const button = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
+    const form = button.closest("form");
+    if (form === null) throw new Error("no form");
+
+    // A real bubbling, cancelable submit event, as the browser would dispatch
+    // one: the sheet must call preventDefault on it to keep the page.
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    fireEvent(form, event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("/work/");
     expect(onClose).not.toHaveBeenCalled();
 
     await act(async () => {
