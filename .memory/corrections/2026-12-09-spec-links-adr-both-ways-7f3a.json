@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-09",
+  "scope": "docs",
+  "correction": "An ADR that shapes a spec links it, and the spec links that ADR directly: a spec that names only the superseded ADR is incomplete, even when the design doc and the roadmap link the new one. Add the direct relative link and check both directions before finishing a docs change.",
+  "evidence": "frostmarks issue 58, round 2 review of branch docs/s1208-2-frostui-migration (head 03599995): docs/specs/lodge-app.md had no direct ADR-0012 link; the rule is AGENTS.md, Documentation rules, Cross-linking is mandatory",
+  "promoted_to": "docs/specs/lodge-app.md"
+}
