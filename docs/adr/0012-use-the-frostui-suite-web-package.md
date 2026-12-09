@@ -9,7 +9,7 @@
 `@frostyard/lodge-ui` (lodge's `ui/`, tagged `ui/vX.Y.Z`) and
 `@frostyard/lodge-client` for `web/`.
 
-On 2026-12-03 frostyard moved that look out of lodge. frostui's
+On 2026-12-03 frostyard decided to move that look out of lodge. frostui's
 [ADR-0015](https://github.com/frostyard/frostui/blob/main/docs/adr/0015-one-suite-kit-for-wails-apps-with-the-web-look.md)
 decides that `@frostyard/lodge-ui` moves into frostui's `suite/web/` as
 `@frostyard/frostui`, with its history, export paths and token names, and
