@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: "24.21.0"
+  NODE_VERSION: "24.24.0"
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   EXTENSION_ID: "frostmarks@frostyard.invalid"
   API: "https://addons.mozilla.org/api/v5"
