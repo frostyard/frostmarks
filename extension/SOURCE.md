@@ -15,7 +15,7 @@ preprocessor rewrites it.
 
 ## Build it yourself
 
-The release's Node is 24.21.0, pnpm comes from `corepack` at the version in
+The release's Node is 24.24.0, pnpm comes from `corepack` at the version in
 `package.json`, and every package is the one `pnpm-lock.yaml` pins.
 
 ```sh
